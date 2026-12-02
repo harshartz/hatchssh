@@ -1,0 +1,153 @@
+export type NavSection =
+  | "dashboard"
+  | "connections"
+  | "favorites"
+  | "groups"
+  | "terminal"
+  | "keys"
+  | "sftp"
+  | "tunnels"
+  | "commands"
+  | "snippets"
+  | "history"
+  | "settings";
+
+export type AuthMethod = "password" | "private_key" | "agent";
+
+export type SessionStatus = "connecting" | "connected" | "disconnected" | "error";
+
+export interface ServerGroup {
+  id: string;
+  name: string;
+  parentId: string | null;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface ConnectionProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: AuthMethod;
+  secretRef: string | null;
+  sshKeyId: string | null;
+  identityFile: string | null;
+  groupId: string | null;
+  tags: string[];
+  isFavorite: boolean;
+  connectTimeoutSecs: number;
+  keepAliveIntervalSecs: number;
+  sshOptions: string;
+  notes: string;
+  lastStatus: "online" | "offline" | "unknown";
+  lastConnectedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertConnectionPayload {
+  id?: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: AuthMethod;
+  passwordOrPassphrase?: string;
+  sshKeyId?: string | null;
+  identityFile?: string | null;
+  groupId?: string | null;
+  tags: string[];
+  isFavorite: boolean;
+  connectTimeoutSecs: number;
+  keepAliveIntervalSecs: number;
+  sshOptions: string;
+  notes: string;
+}
+
+export interface TerminalTab {
+  sessionId: string;
+  connectionId: string;
+  title: string;
+  host: string;
+  username: string;
+  status: SessionStatus;
+  errorMessage?: string;
+}
+
+export interface HostKeyPrompt {
+  requestId: string;
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  status: "unknown" | "changed";
+  previousFingerprint?: string;
+}
+
+export interface SshKeyRecord {
+  id: string;
+  name: string;
+  algorithm: "ed25519" | "rsa";
+  fingerprint: string;
+  publicKey: string;
+  description: string;
+  hasPassphrase: boolean;
+  createdAt: string;
+}
+
+export interface TunnelProfile {
+  id: string;
+  connectionId: string;
+  name: string;
+  forwardingType: "local" | "remote" | "dynamic";
+  localHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  isActive: boolean;
+}
+
+export interface CommandItem {
+  id: string;
+  name: string;
+  category: "SYSTEM" | "NETWORK" | "DOCKER" | "SERVICES" | "CUSTOM";
+  command: string;
+  description: string;
+  isMutating: boolean;
+  isFavorite: boolean;
+}
+
+export interface SessionHistoryRecord {
+  id: string;
+  connectionName: string;
+  host: string;
+  username: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationSecs: number | null;
+  status: string;
+}
+
+export interface DashboardStats {
+  totalServers: number;
+  onlineServers: number;
+  offlineServers: number;
+  activeSessions: number;
+  favoriteCount: number;
+  groupCount: number;
+}
+
+export interface AppSettings {
+  theme: "dark" | "light";
+  accentColor: string;
+  terminalFontFamily: string;
+  terminalFontSize: number;
+  terminalScrollback: number;
+  defaultSshPort: number;
+  defaultTimeoutSecs: number;
+  defaultKeepAliveSecs: number;
+  requireMasterPassword: boolean;
+}

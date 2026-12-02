@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" fill="none">
+  <defs>
+    <linearGradient id="banner-bg" x1="0" y1="0" x2="1280" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1020"/>
+      <stop offset="60%" stop-color="#10182B"/>
+      <stop offset="100%" stop-color="#151F35"/>
+    </linearGradient>
+    <linearGradient id="banner-stroke" x1="80" y1="60" x2="360" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00C2FF"/>
+      <stop offset="50%" stop-color="#5865F2"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <radialGradient id="banner-orb" cx="0.85" cy="0.2" r="0.55">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="400" rx="24" fill="url(#banner-bg)"/>
+  <rect width="1280" height="400" rx="24" fill="url(#banner-orb)"/>
+
+  <!-- Subtle Grid Lines -->
+  <path d="M0 100H1280M0 200H1280M0 300H1280M320 0V400M640 0V400M960 0V400"
+        stroke="#1E293B" stroke-opacity="0.35" stroke-width="1"/>
+
+  <!-- Emblem -->
+  <g transform="translate(88, 72) scale(0.5)">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="#10182B" stroke="#1E293B" stroke-width="10"/>
+    <path d="M256 76L412 166V346L256 436L100 346V166L256 76Z"
+          fill="#151F35" stroke="url(#banner-stroke)" stroke-width="22" stroke-linejoin="round"/>
+    <circle cx="256" cy="76" r="18" fill="#00C2FF"/>
+    <circle cx="412" cy="166" r="16" fill="#5865F2"/>
+    <circle cx="412" cy="346" r="16" fill="#7C3AED"/>
+    <circle cx="256" cy="436" r="18" fill="#7C3AED"/>
+    <circle cx="100" cy="346" r="16" fill="#5865F2"/>
+    <circle cx="100" cy="166" r="16" fill="#00C2FF"/>
+    <path d="M174 204L244 256L174 308" stroke="#00C2FF" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M266 308H342" stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="404" y="182" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="84" font-weight="800" letter-spacing="6" fill="#F8FAFC">NEX<tspan fill="#00C2FF">SSH</tspan></text>
+  <text x="408" y="232" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="26" font-weight="500" letter-spacing="2" fill="#94A3B8">ONE GATEWAY. ALL YOUR SERVERS.</text>
+
+  <!-- Feature Pills -->
+  <g transform="translate(408, 268)" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="600">
+    <rect x="0" y="0" width="150" height="38" rx="19" fill="#151F35" stroke="#5865F2" stroke-opacity="0.6"/>
+    <text x="75" y="24" text-anchor="middle" fill="#F8FAFC">Multi-Tab SSH</text>
+
+    <rect x="166" y="0" width="160" height="38" rx="19" fill="#151F35" stroke="#7C3AED" stroke-opacity="0.6"/>
+    <text x="246" y="24" text-anchor="middle" fill="#F8FAFC">Dual-Pane SFTP</text>
+
+    <rect x="342" y="0" width="170" height="38" rx="19" fill="#151F35" stroke="#00C2FF" stroke-opacity="0.6"/>
+    <text x="427" y="24" text-anchor="middle" fill="#F8FAFC">Keyring Security</text>
+
+    <rect x="528" y="0" width="166" height="38" rx="19" fill="#151F35" stroke="#22C55E" stroke-opacity="0.6"/>
+    <text x="611" y="24" text-anchor="middle" fill="#F8FAFC">Tauri 2 + Rust</text>
+  </g>
+</svg>

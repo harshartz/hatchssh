@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <defs>
+    <linearGradient id="splash-bg" x1="0" y1="0" x2="800" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1020"/>
+      <stop offset="100%" stop-color="#10182B"/>
+    </linearGradient>
+    <linearGradient id="splash-stroke" x1="96" y1="64" x2="416" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00C2FF"/>
+      <stop offset="50%" stop-color="#5865F2"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="500" rx="24" fill="url(#splash-bg)"/>
+
+  <g transform="translate(272, 68) scale(0.5)">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="#10182B" stroke="#1E293B" stroke-width="10"/>
+    <path d="M256 76L412 166V346L256 436L100 346V166L256 76Z"
+          fill="#151F35" stroke="url(#splash-stroke)" stroke-width="22" stroke-linejoin="round"/>
+    <circle cx="256" cy="76" r="18" fill="#00C2FF"/>
+    <circle cx="412" cy="166" r="16" fill="#5865F2"/>
+    <circle cx="412" cy="346" r="16" fill="#7C3AED"/>
+    <circle cx="256" cy="436" r="18" fill="#7C3AED"/>
+    <circle cx="100" cy="346" r="16" fill="#5865F2"/>
+    <circle cx="100" cy="166" r="16" fill="#00C2FF"/>
+    <path d="M174 204L244 256L174 308" stroke="#00C2FF" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M266 308H342" stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
+  </g>
+
+  <text x="400" y="366" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="44" font-weight="800" letter-spacing="5" fill="#F8FAFC">NEX<tspan fill="#00C2FF">SSH</tspan></text>
+  <text x="400" y="402" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="500" letter-spacing="2" fill="#94A3B8">INITIALIZING SECURE WORKSPACE...</text>
+
+  <!-- Loading Track -->
+  <rect x="250" y="430" width="300" height="6" rx="3" fill="#151F35"/>
+  <rect x="250" y="430" width="160" height="6" rx="3" fill="url(#splash-stroke)"/>
+</svg>

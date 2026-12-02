@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="nexssh-bg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10182B"/>
+      <stop offset="100%" stop-color="#0B1020"/>
+    </linearGradient>
+    <linearGradient id="nexssh-stroke" x1="96" y1="64" x2="416" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00C2FF"/>
+      <stop offset="50%" stop-color="#5865F2"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="nexssh-glow" x1="140" y1="160" x2="372" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00C2FF"/>
+      <stop offset="100%" stop-color="#5865F2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App Icon Rounded Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#nexssh-bg)" stroke="#1E293B" stroke-width="8"/>
+
+  <!-- Geometric SSH Network Hexagon -->
+  <path d="M256 76L412 166V346L256 436L100 346V166L256 76Z"
+        fill="#151F35" fill-opacity="0.85"
+        stroke="url(#nexssh-stroke)" stroke-width="20" stroke-linejoin="round"/>
+
+  <!-- Network Link Nodes -->
+  <circle cx="256" cy="76" r="18" fill="#00C2FF"/>
+  <circle cx="412" cy="166" r="16" fill="#5865F2"/>
+  <circle cx="412" cy="346" r="16" fill="#7C3AED"/>
+  <circle cx="256" cy="436" r="18" fill="#7C3AED"/>
+  <circle cx="100" cy="346" r="16" fill="#5865F2"/>
+  <circle cx="100" cy="166" r="16" fill="#00C2FF"/>
+
+  <!-- Terminal Prompt Symbol ( >_ ) -->
+  <path d="M174 204L244 256L174 308"
+        stroke="url(#nexssh-glow)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M266 308H342"
+        stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
+</svg>
