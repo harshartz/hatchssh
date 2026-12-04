@@ -31,3 +31,6 @@ known_hosts
 *.log
 .DS_Store
 Thumbs.db
+
+# Local development notes (not published)
+PROGRESS.md
