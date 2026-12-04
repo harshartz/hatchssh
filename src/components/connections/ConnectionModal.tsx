@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { X, ShieldCheck, PlugZap } from "lucide-react";
+import { PasswordInput } from "@/components/common/PasswordInput";
+import { api } from "@/lib/tauri";
 import type {
   AuthMethod,
   ConnectionProfile,
@@ -258,14 +260,18 @@ export function ConnectionModal({
             <div>
               <label className="mb-1.5 block text-xs font-medium text-nex-muted">
                 {authMethod === "password"
-                  ? "Password (stored in Linux Secret Service keyring)"
-                  : "Private Key Passphrase (optional, stored in keyring)"}
+                  ? "Password (stored in the system keyring)"
+                  : "Private Key Passphrase (optional, stored in the system keyring)"}
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 value={passwordOrPassphrase}
-                onChange={(e) => setPasswordOrPassphrase(e.target.value)}
-                placeholder={initial?.secretRef ? "Leave blank to keep stored secret" : "••••••••"}
+                onChange={setPasswordOrPassphrase}
+                placeholder={
+                  initial?.secretRef ? "Saved — click the eye to view, or type to replace" : "••••••••"
+                }
+                loadStored={
+                  initial?.secretRef ? () => api.getConnectionSecret(initial.id) : undefined
+                }
                 className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text focus:border-nex-primary focus:outline-none"
               />
             </div>
@@ -391,7 +397,7 @@ export function ConnectionModal({
               onClick={() => handleSubmit(true)}
               className="rounded-lg bg-nex-primary px-4 py-2 text-xs font-semibold text-white hover:bg-nex-primary/90 disabled:opacity-50"
             >
-              Connect
+              Save &amp; Connect
             </button>
           </div>
         </div>

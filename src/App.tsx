@@ -273,7 +273,7 @@ export function App() {
         notes: "",
       });
       await loadWorkspace();
-      await handleConnect(saved, { forceNew: true, pane });
+      if (save.connect) await handleConnect(saved, { forceNew: true, pane });
       return;
     }
 

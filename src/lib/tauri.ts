@@ -40,6 +40,7 @@ export const api = {
   listConnections: () => safeInvoke<ConnectionProfile[]>("list_connections"),
   saveConnection: (payload: UpsertConnectionPayload) =>
     safeInvoke<ConnectionProfile>("save_connection", { payload }),
+  getConnectionSecret: (id: string) => safeInvoke<string | null>("get_connection_secret", { id }),
   deleteConnection: (id: string) => safeInvoke<void>("delete_connection", { id }),
   duplicateConnection: (id: string) =>
     safeInvoke<ConnectionProfile>("duplicate_connection", { id }),

@@ -52,8 +52,23 @@ describe("NEXSSH Application Shell", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /^Connect$/ }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a host or IP address.");
 
-    fireEvent.click(within(dialog).getByRole("checkbox"));
+    // Save, Save & Connect and Connect are all offered; Save validates too.
     expect(within(dialog).getByRole("button", { name: /Save & Connect/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Save$/ }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a host or IP address.");
+  });
+
+  it("reveals and hides the password with the eye button", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /^Quick Connect$/i }));
+    const dialog = screen.getByRole("dialog", { name: "Quick Connect" });
+    const field = dialog.querySelector('input[type="password"]') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "hunter2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show password" }));
+    expect(field.type).toBe("text");
+    expect(field.value).toBe("hunter2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide password" }));
+    expect(field.type).toBe("password");
   });
 
   it("switches to light mode by toggling the root class", () => {
@@ -67,8 +82,10 @@ describe("NEXSSH Application Shell", () => {
   it("opens the full New Session modal and validates required fields", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "New session" }));
-    expect(screen.getByText("New SSH Connection")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    const heading = screen.getByText("New SSH Connection");
+    const modal = heading.closest("div.rounded-2xl") as HTMLElement;
+    expect(within(modal).getByRole("button", { name: /Save & Connect/ })).toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole("button", { name: /^Save$/i }));
     expect(screen.getByText("Connection Name is required.")).toBeInTheDocument();
   });
 

@@ -163,6 +163,20 @@ pub fn save_connection(
     db.save_connection(&payload, secret_ref)
 }
 
+/// Reveal a saved session's password/passphrase. Only called when the user
+/// explicitly clicks "show password" in the edit form.
+#[tauri::command]
+pub fn get_connection_secret(state: State<'_, AppState>, id: String) -> AppResult<Option<String>> {
+    let secret_ref = {
+        let db = lock_db(&state)?;
+        db.get_connection_secret_ref(&id)?
+    };
+    match secret_ref {
+        Some(r) => get_secret_with_fallback(&state, &r),
+        None => Ok(None),
+    }
+}
+
 #[tauri::command]
 pub fn delete_connection(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let secret_ref = {

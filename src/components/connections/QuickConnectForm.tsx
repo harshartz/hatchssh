@@ -1,10 +1,15 @@
 import { useState } from "react";
-import { Loader2, Zap } from "lucide-react";
+import { Loader2, Save, Zap } from "lucide-react";
+import { PasswordInput } from "@/components/common/PasswordInput";
 import type { AuthMethod, QuickConnectPayload } from "@/types/nexssh";
 
 export interface QuickConnectSaveOptions {
   name: string;
+  /** Open a session right after saving ("Save & Connect"); false = "Save" only. */
+  connect: boolean;
 }
+
+type Action = "connect" | "save" | "saveConnect";
 
 interface QuickConnectFormProps {
   defaultPort?: number;
@@ -57,10 +62,10 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
   const [authMethod, setAuthMethod] = useState<AuthMethod>("password");
   const [secret, setSecret] = useState("");
   const [identityFile, setIdentityFile] = useState("");
-  const [save, setSave] = useState(false);
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Pull user/port out of "user@host:port" as soon as the host field loses focus.
   const normalizeHost = () => {
@@ -70,8 +75,7 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
     if (parsed.port) setPort(parsed.port);
   };
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (action: Action) => {
     const parsed = parseHostInput(host);
     const finalUser = (parsed.username ?? username).trim();
     const finalPort = parsed.port ?? (Number(port) || 22);
@@ -82,8 +86,10 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
     if (finalPort < 1 || finalPort > 65535) return setError("Port must be between 1 and 65535.");
     if (authMethod === "password" && !secret) return setError("Enter the password.");
 
-    setBusy(true);
+    setBusy(action);
     setError(null);
+    setNotice(null);
+    const finalName = name.trim() || `${finalUser}@${parsed.host}`;
     try {
       await onConnect(
         {
@@ -94,17 +100,28 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
           passwordOrPassphrase: secret || undefined,
           identityFile: authMethod === "private_key" ? identityFile.trim() || null : null,
         },
-        save ? { name: name.trim() || `${finalUser}@${parsed.host}` } : null
+        action === "connect" ? null : { name: finalName, connect: action === "saveConnect" }
       );
+      if (action === "save") {
+        setNotice(`Saved “${finalName}”. It's in the sidebar.`);
+        setSecret("");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3.5" aria-label="Quick Connect">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit("connect");
+      }}
+      className="space-y-3.5"
+      aria-label="Quick Connect"
+    >
       <div className="grid grid-cols-[1fr_88px] gap-2.5">
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-nex-muted">Host</span>
@@ -168,12 +185,7 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
       {authMethod === "password" && (
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-nex-muted">Password</span>
-          <input
-            type="password"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            className={inputClass}
-          />
+          <PasswordInput value={secret} onChange={setSecret} className={inputClass} />
         </label>
       )}
 
@@ -191,10 +203,9 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-nex-muted">Passphrase</span>
-            <input
-              type="password"
+            <PasswordInput
               value={secret}
-              onChange={(e) => setSecret(e.target.value)}
+              onChange={setSecret}
               placeholder="Optional"
               className={inputClass}
             />
@@ -206,45 +217,57 @@ export function QuickConnectForm({ defaultPort = 22, autoFocus, onConnect }: Qui
         <p className="text-xs text-nex-muted">Uses the keys loaded in your running ssh-agent.</p>
       )}
 
-      <div className="rounded-lg border border-nex-border px-3 py-2.5">
-        <label className="flex cursor-pointer items-center justify-between gap-3">
-          <span>
-            <span className="block text-sm font-medium text-nex-text">Save this session</span>
-            <span className="block text-xs text-nex-muted">
-              Credentials go to the system keyring, never plain text.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            checked={save}
-            onChange={(e) => setSave(e.target.checked)}
-            className="h-4 w-4 accent-nex-primary"
-          />
-        </label>
-        {save && (
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={host ? `Name (default: ${username || "user"}@${parseHostInput(host).host})` : "Session name"}
-            aria-label="Session name"
-            className={`${inputClass} mt-2.5`}
-          />
-        )}
-      </div>
+      <label className="block">
+        <span className="mb-1 block text-xs font-medium text-nex-muted">
+          Session name <span className="font-normal text-nex-muted/70">(used when saving)</span>
+        </span>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={host ? `${username || "user"}@${parseHostInput(host).host}` : "e.g. Production web"}
+          className={inputClass}
+        />
+      </label>
 
       {error && (
         <p role="alert" className="text-xs text-nex-error">
           {error}
         </p>
       )}
+      {notice && (
+        <p role="status" className="text-xs text-nex-success">
+          {notice}
+        </p>
+      )}
 
+      <div className="grid grid-cols-[1fr_1.4fr] gap-2">
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() => void submit("save")}
+          title="Save credentials to the keyring without connecting"
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-nex-border py-2 text-sm font-medium text-nex-text transition hover:bg-nex-sidebar disabled:opacity-60"
+        >
+          {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          Save
+        </button>
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() => void submit("saveConnect")}
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-nex-primary/50 bg-nex-primary/10 py-2 text-sm font-semibold text-nex-primary transition hover:bg-nex-primary/20 disabled:opacity-60"
+        >
+          {busy === "saveConnect" && <Loader2 className="h-4 w-4 animate-spin" />}
+          Save &amp; Connect
+        </button>
+      </div>
       <button
         type="submit"
-        disabled={busy}
+        disabled={busy !== null}
         className="flex w-full items-center justify-center gap-2 rounded-lg bg-nex-primary py-2.5 text-sm font-semibold text-white transition hover:bg-nex-primary/90 disabled:opacity-60"
       >
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-        {save ? "Save & Connect" : "Connect"}
+        {busy === "connect" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+        Connect
       </button>
     </form>
   );

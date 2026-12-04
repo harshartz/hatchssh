@@ -42,6 +42,7 @@ pub fn run() {
             commands::get_dashboard_stats,
             commands::list_connections,
             commands::save_connection,
+            commands::get_connection_secret,
             commands::delete_connection,
             commands::duplicate_connection,
             commands::toggle_favorite,
