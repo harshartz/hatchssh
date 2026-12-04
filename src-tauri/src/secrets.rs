@@ -1,16 +1,23 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
 use argon2::Argon2;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chrono::Utc;
 use keyring::Entry;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use crate::db::BackupData;
 use crate::error::{AppError, AppResult};
 
 const KEYRING_SERVICE: &str = "io.nexssh.desktop";
+const VAULT_FILENAME: &str = "vault.enc";
 
 /// Authenticated encrypted envelope used for backup exports and fallback vault files.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +28,173 @@ pub struct EncryptedEnvelope {
     pub salt_b64: String,
     pub nonce_b64: String,
     pub ciphertext_b64: String,
+}
+
+/// Encrypted `.nexsshbackup` bundle containing workspace metadata and optional secrets.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupBundle {
+    pub version: u8,
+    pub exported_at: String,
+    pub data: BackupData,
+    pub secrets: HashMap<String, String>,
+}
+
+/// Status of the local Argon2id + AES-256-GCM fallback/master vault.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStatus {
+    pub initialized: bool,
+    pub unlocked: bool,
+    pub secret_count: usize,
+}
+
+/// In-memory unlocked vault persisted to `vault.enc` with 0600 permissions.
+#[derive(Debug, Default)]
+pub struct VaultState {
+    vault_path: PathBuf,
+    master_password: Option<String>,
+    secrets: HashMap<String, String>,
+}
+
+impl VaultState {
+    pub fn new(app_data_dir: &Path) -> Self {
+        Self {
+            vault_path: app_data_dir.join(VAULT_FILENAME),
+            master_password: None,
+            secrets: HashMap::new(),
+        }
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.vault_path.exists()
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.master_password.is_some()
+    }
+
+    pub fn status(&self) -> VaultStatus {
+        VaultStatus {
+            initialized: self.is_initialized(),
+            unlocked: self.is_unlocked(),
+            secret_count: self.secrets.len(),
+        }
+    }
+
+    /// Create a new encrypted vault or unlock an existing one with the master password.
+    pub fn unlock_or_init(&mut self, master_password: &str) -> AppResult<VaultStatus> {
+        if master_password.is_empty() {
+            return Err(AppError::Validation(
+                "Master password cannot be empty".into(),
+            ));
+        }
+
+        if self.vault_path.exists() {
+            let raw = fs::read(&self.vault_path)?;
+            let envelope: EncryptedEnvelope = serde_json::from_slice(&raw)?;
+            let plaintext = decrypt_bytes(&envelope, master_password)?;
+            let secrets: HashMap<String, String> = serde_json::from_slice(&plaintext)?;
+            self.secrets = secrets;
+            self.master_password = Some(master_password.to_string());
+        } else {
+            self.secrets.clear();
+            self.master_password = Some(master_password.to_string());
+            self.persist()?;
+        }
+
+        Ok(self.status())
+    }
+
+    /// Clear in-memory decrypted secrets and lock the vault.
+    pub fn lock(&mut self) -> VaultStatus {
+        self.master_password = None;
+        self.secrets.clear();
+        self.status()
+    }
+
+    /// Store or update a secret inside the unlocked local encrypted vault.
+    pub fn store_secret(&mut self, secret_ref: &str, secret_value: &str) -> AppResult<()> {
+        if !self.is_unlocked() {
+            return Err(AppError::SecretStorage(
+                "Encrypted local vault is locked. Unlock with your master password first.".into(),
+            ));
+        }
+        self.secrets
+            .insert(secret_ref.to_string(), secret_value.to_string());
+        self.persist()
+    }
+
+    /// Retrieve a secret from the unlocked local encrypted vault.
+    pub fn get_secret(&self, secret_ref: &str) -> AppResult<Option<String>> {
+        if !self.is_unlocked() {
+            return Ok(None);
+        }
+        Ok(self.secrets.get(secret_ref).cloned())
+    }
+
+    /// Delete a secret from the unlocked local encrypted vault.
+    pub fn delete_secret(&mut self, secret_ref: &str) -> AppResult<()> {
+        if !self.is_unlocked() {
+            return Ok(());
+        }
+        if self.secrets.remove(secret_ref).is_some() {
+            self.persist()?;
+        }
+        Ok(())
+    }
+
+    fn persist(&self) -> AppResult<()> {
+        let password = self
+            .master_password
+            .as_deref()
+            .ok_or_else(|| AppError::SecretStorage("Cannot persist locked vault".into()))?;
+        if let Some(parent) = self.vault_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_vec(&self.secrets)?;
+        let envelope = encrypt_bytes(&json, password)?;
+        let encoded = serde_json::to_vec_pretty(&envelope)?;
+        write_private_file(&self.vault_path, &encoded)
+    }
+}
+
+/// Write a file with `0600` permissions on Unix systems so only the owner can read or write it.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> AppResult<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Encrypt a `.nexsshbackup` bundle with Argon2id + AES-256-GCM.
+pub fn encrypt_backup_bundle(
+    data: BackupData,
+    secrets: HashMap<String, String>,
+    backup_password: &str,
+) -> AppResult<Vec<u8>> {
+    let bundle = BackupBundle {
+        version: 1,
+        exported_at: Utc::now().to_rfc3339(),
+        data,
+        secrets,
+    };
+    let json = serde_json::to_vec(&bundle)?;
+    let envelope = encrypt_bytes(&json, backup_password)?;
+    Ok(serde_json::to_vec_pretty(&envelope)?)
+}
+
+/// Decrypt and authenticate a `.nexsshbackup` file payload.
+pub fn decrypt_backup_bundle(raw_bytes: &[u8], backup_password: &str) -> AppResult<BackupBundle> {
+    let envelope: EncryptedEnvelope = serde_json::from_slice(raw_bytes)?;
+    let plaintext = decrypt_bytes(&envelope, backup_password)?;
+    Ok(serde_json::from_slice(&plaintext)?)
 }
 
 /// Store a credential secret in the Linux Secret Service / OS keyring.
@@ -123,6 +297,8 @@ pub fn decrypt_bytes(envelope: &EncryptedEnvelope, password: &str) -> AppResult<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
+    use uuid::Uuid;
 
     #[test]
     fn encrypted_envelope_round_trip_and_tamper_rejection() {
@@ -133,5 +309,41 @@ mod tests {
 
         let wrong_pw = decrypt_bytes(&env, "wrong-password");
         assert!(wrong_pw.is_err());
+    }
+
+    #[test]
+    fn vault_lifecycle_and_backup_round_trip() {
+        let tmp_dir = std::env::temp_dir().join(format!("nexssh-vault-test-{}", Uuid::new_v4()));
+        let mut vault = VaultState::new(&tmp_dir);
+        assert!(!vault.is_initialized());
+        assert!(!vault.is_unlocked());
+
+        let status = vault.unlock_or_init("master-pass-123").unwrap();
+        assert!(status.initialized);
+        assert!(status.unlocked);
+
+        vault.store_secret("ref-1", "s3cr3t-pw").unwrap();
+        assert_eq!(vault.get_secret("ref-1").unwrap().as_deref(), Some("s3cr3t-pw"));
+
+        let locked = vault.lock();
+        assert!(!locked.unlocked);
+        assert_eq!(vault.get_secret("ref-1").unwrap(), None);
+
+        assert!(vault.unlock_or_init("wrong-master-pass").is_err());
+        let re_unlocked = vault.unlock_or_init("master-pass-123").unwrap();
+        assert!(re_unlocked.unlocked);
+        assert_eq!(vault.get_secret("ref-1").unwrap().as_deref(), Some("s3cr3t-pw"));
+
+        let db = Database::open_in_memory().unwrap();
+        let data = db.export_backup_data().unwrap();
+        let mut secrets = HashMap::new();
+        secrets.insert("ref-1".into(), "s3cr3t-pw".into());
+
+        let bundle_bytes = encrypt_backup_bundle(data, secrets, "backup-pw-456").unwrap();
+        assert!(decrypt_backup_bundle(&bundle_bytes, "wrong-pw").is_err());
+        let restored = decrypt_backup_bundle(&bundle_bytes, "backup-pw-456").unwrap();
+        assert_eq!(restored.secrets.get("ref-1").map(String::as_str), Some("s3cr3t-pw"));
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

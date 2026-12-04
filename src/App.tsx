@@ -7,10 +7,12 @@ import { ConnectionsView } from "@/components/connections/ConnectionsView";
 import { ConnectionModal } from "@/components/connections/ConnectionModal";
 import { TerminalWorkspace } from "@/components/terminal/TerminalWorkspace";
 import { HostKeyModal } from "@/components/security/HostKeyModal";
+import { MasterPasswordModal } from "@/components/security/MasterPasswordModal";
 import { SftpView } from "@/components/views/SftpView";
 import { SshKeysView } from "@/components/views/SshKeysView";
 import { TunnelsView } from "@/components/views/TunnelsView";
 import { CommandsView } from "@/components/views/CommandsView";
+import { SnippetsView } from "@/components/views/SnippetsView";
 import { HistoryView } from "@/components/views/HistoryView";
 import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
@@ -20,13 +22,18 @@ import type {
   ConnectionProfile,
   DashboardStats,
   HostKeyPrompt,
+  KnownHostRecord,
   NavSection,
   ServerGroup,
   SessionHistoryRecord,
+  SessionStatus,
+  SnippetItem,
   SshKeyRecord,
   TerminalTab,
+  TransferRecord,
   TunnelProfile,
   UpsertConnectionPayload,
+  VaultStatus,
 } from "@/types/nexssh";
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -41,6 +48,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   requireMasterPassword: false,
 };
 
+const DEFAULT_VAULT_STATUS: VaultStatus = {
+  initialized: false,
+  unlocked: false,
+  secretCount: 0,
+};
+
 export function App() {
   const [section, setSection] = useState<NavSection>("dashboard");
   const [searchQuery, setSearchQuery] = useState("");
@@ -49,8 +62,12 @@ export function App() {
   const [sshKeys, setSshKeys] = useState<SshKeyRecord[]>([]);
   const [tunnels, setTunnels] = useState<TunnelProfile[]>([]);
   const [commands, setCommands] = useState<CommandItem[]>([]);
+  const [snippets, setSnippets] = useState<SnippetItem[]>([]);
+  const [knownHosts, setKnownHosts] = useState<KnownHostRecord[]>([]);
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [history, setHistory] = useState<SessionHistoryRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus>(DEFAULT_VAULT_STATUS);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -66,22 +83,42 @@ export function App() {
       return;
     }
     try {
-      const [conns, grps, keys, tuns, cmds, hist, cfg] = await Promise.all([
+      const [
+        conns,
+        grps,
+        keys,
+        tuns,
+        cmds,
+        snips,
+        hosts,
+        xfers,
+        hist,
+        cfg,
+        vault,
+      ] = await Promise.all([
         api.listConnections(),
         api.listGroups(),
         api.listSshKeys(),
         api.listTunnels(),
         api.listCommands(),
+        api.listSnippets(),
+        api.listKnownHosts(),
+        api.listTransfers(),
         api.listHistory(),
         api.getSettings(),
+        api.getVaultStatus(),
       ]);
       setConnections(conns);
       setGroups(grps);
       setSshKeys(keys);
       setTunnels(tuns);
       setCommands(cmds);
+      setSnippets(snips);
+      setKnownHosts(hosts);
+      setTransfers(xfers);
       setHistory(hist);
       setSettings(cfg);
+      setVaultStatus(vault);
     } catch (err) {
       setBannerNotice(err instanceof Error ? err.message : String(err));
     }
@@ -115,6 +152,29 @@ export function App() {
         c.tags.some((t) => t.toLowerCase().includes(q))
     );
   }, [connections, searchQuery, section]);
+
+  const filteredCommands = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return commands;
+    return commands.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.command.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+    );
+  }, [commands, searchQuery]);
+
+  const filteredSnippets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return snippets;
+    return snippets.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.content.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q)
+    );
+  }, [snippets, searchQuery]);
 
   const stats: DashboardStats = useMemo(
     () => ({
@@ -181,6 +241,17 @@ export function App() {
     }
   };
 
+  const handleTabStatusChange = useCallback(
+    (sessionId: string, status: SessionStatus, errorMessage?: string) => {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.sessionId === sessionId ? { ...t, status, errorMessage: errorMessage ?? t.errorMessage } : t
+        )
+      );
+    },
+    []
+  );
+
   const handleSaveConnection = async (
     payload: UpsertConnectionPayload,
     connectAfter: boolean
@@ -208,6 +279,16 @@ export function App() {
     await loadWorkspace();
   };
 
+  const handleTestConnectionById = async (id: string) => {
+    try {
+      const res = await api.testSshConnection(id);
+      setBannerNotice(`${res.message} (${res.latencyMs} ms)`);
+      await loadWorkspace();
+    } catch (err) {
+      setBannerNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleCloseTab = async (sessionId: string) => {
     if (isTauriRuntime()) {
       await api.closeSshSession(sessionId).catch(() => undefined);
@@ -230,8 +311,18 @@ export function App() {
     }
   };
 
+  const showVaultLockScreen =
+    isTauriRuntime() &&
+    settings.requireMasterPassword &&
+    vaultStatus.initialized &&
+    !vaultStatus.unlocked;
+
   return (
-    <div className={`flex h-screen w-screen bg-nex-bg text-nex-text ${settings.theme === "light" ? "brightness-110" : ""}`}>
+    <div
+      className={`flex h-screen w-screen bg-nex-bg text-nex-text ${
+        settings.theme === "light" ? "brightness-110" : ""
+      }`}
+    >
       <Sidebar
         activeSection={section}
         onSelect={setSection}
@@ -300,7 +391,9 @@ export function App() {
               }
               connections={filteredConnections}
               groups={groups}
+              showGroupsPanel={section === "groups"}
               onConnect={handleConnect}
+              onTestConnection={handleTestConnectionById}
               onEdit={(p) => {
                 setEditingProfile(p);
                 setModalOpen(true);
@@ -311,6 +404,14 @@ export function App() {
               onNewConnection={() => {
                 setEditingProfile(null);
                 setModalOpen(true);
+              }}
+              onCreateGroup={async (name, color) => {
+                await api.createGroup(name, null, color);
+                await loadWorkspace();
+              }}
+              onDeleteGroup={async (id) => {
+                await api.deleteGroup(id);
+                await loadWorkspace();
               }}
             />
           )}
@@ -325,19 +426,74 @@ export function App() {
               onSelectTab={setActiveTabId}
               onCloseTab={handleCloseTab}
               onReconnectTab={handleReconnectTab}
+              onTabStatusChange={handleTabStatusChange}
               onNewTabPrompt={() => setSection("connections")}
             />
           )}
 
-          {section === "keys" && <SshKeysView keys={sshKeys} />}
-          {section === "sftp" && <SftpView connections={connections} />}
-          {section === "tunnels" && <TunnelsView tunnels={tunnels} />}
-          {(section === "commands" || section === "snippets") && (
-            <CommandsView
-              title={section === "snippets" ? "Snippets" : "Command Library"}
-              commands={commands}
+          {section === "keys" && (
+            <SshKeysView
+              keys={sshKeys}
+              onSaveKey={async (payload) => {
+                await api.saveSshKey(payload);
+                await loadWorkspace();
+              }}
+              onDeleteKey={async (id) => {
+                await api.deleteSshKey(id);
+                await loadWorkspace();
+              }}
             />
           )}
+
+          {section === "sftp" && <SftpView connections={connections} transfers={transfers} />}
+
+          {section === "tunnels" && (
+            <TunnelsView
+              tunnels={tunnels}
+              connections={connections}
+              onSaveTunnel={async (payload) => {
+                await api.saveTunnel(payload);
+                await loadWorkspace();
+              }}
+              onDeleteTunnel={async (id) => {
+                await api.deleteTunnel(id);
+                await loadWorkspace();
+              }}
+            />
+          )}
+
+          {section === "commands" && (
+            <CommandsView
+              commands={filteredCommands}
+              onSaveCommand={async (payload) => {
+                await api.saveCommand(payload);
+                await loadWorkspace();
+              }}
+              onToggleFavorite={async (id) => {
+                await api.toggleCommandFavorite(id);
+                await loadWorkspace();
+              }}
+              onDeleteCommand={async (id) => {
+                await api.deleteCommand(id);
+                await loadWorkspace();
+              }}
+            />
+          )}
+
+          {section === "snippets" && (
+            <SnippetsView
+              snippets={filteredSnippets}
+              onSaveSnippet={async (payload) => {
+                await api.saveSnippet(payload);
+                await loadWorkspace();
+              }}
+              onDeleteSnippet={async (id) => {
+                await api.deleteSnippet(id);
+                await loadWorkspace();
+              }}
+            />
+          )}
+
           {section === "history" && (
             <HistoryView
               history={history}
@@ -347,9 +503,12 @@ export function App() {
               }}
             />
           )}
+
           {section === "settings" && (
             <SettingsView
               settings={settings}
+              vaultStatus={vaultStatus}
+              knownHosts={knownHosts}
               onSave={async (next) => {
                 if (isTauriRuntime()) {
                   const saved = await api.updateSettings(next);
@@ -357,6 +516,24 @@ export function App() {
                 } else {
                   setSettings(next);
                 }
+              }}
+              onUnlockVault={async (pw) => {
+                const status = await api.unlockVault(pw);
+                setVaultStatus(status);
+              }}
+              onLockVault={async () => {
+                const status = await api.lockVault();
+                setVaultStatus(status);
+              }}
+              onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
+              onImportBackup={async (path, pw) => {
+                const count = await api.importEncryptedBackup(path, pw);
+                await loadWorkspace();
+                return count;
+              }}
+              onDeleteKnownHost={async (id) => {
+                await api.deleteKnownHost(id);
+                await loadWorkspace();
               }}
             />
           )}
@@ -386,6 +563,16 @@ export function App() {
           onDecision={async (trust) => {
             await api.resolveHostKeyPrompt(hostKeyPrompt.requestId, trust);
             setHostKeyPrompt(null);
+            await loadWorkspace();
+          }}
+        />
+      )}
+
+      {showVaultLockScreen && (
+        <MasterPasswordModal
+          onUnlock={async (password) => {
+            const status = await api.unlockVault(password);
+            setVaultStatus(status);
           }}
         />
       )}

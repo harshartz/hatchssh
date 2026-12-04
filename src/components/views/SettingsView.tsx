@@ -1,29 +1,132 @@
-import { useState } from "react";
-import { Save } from "lucide-react";
-import type { AppSettings } from "@/types/nexssh";
+import { useEffect, useState } from "react";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import {
+  Download,
+  KeyRound,
+  Lock,
+  Save,
+  ShieldCheck,
+  Trash2,
+  Unlock,
+  Upload,
+} from "lucide-react";
+import { isTauriRuntime } from "@/lib/tauri";
+import type { AppSettings, KnownHostRecord, VaultStatus } from "@/types/nexssh";
 
 interface SettingsViewProps {
   settings: AppSettings;
+  vaultStatus: VaultStatus;
+  knownHosts: KnownHostRecord[];
   onSave: (next: AppSettings) => Promise<void>;
+  onUnlockVault: (masterPassword: string) => Promise<void>;
+  onLockVault: () => Promise<void>;
+  onExportBackup: (filePath: string, password: string) => Promise<number>;
+  onImportBackup: (filePath: string, password: string) => Promise<number>;
+  onDeleteKnownHost: (id: string) => Promise<void>;
 }
 
-export function SettingsView({ settings, onSave }: SettingsViewProps) {
+export function SettingsView({
+  settings,
+  vaultStatus,
+  knownHosts,
+  onSave,
+  onUnlockVault,
+  onLockVault,
+  onExportBackup,
+  onImportBackup,
+  onDeleteKnownHost,
+}: SettingsViewProps) {
   const [form, setForm] = useState<AppSettings>(settings);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [masterPw, setMasterPw] = useState("");
+  const [backupPw, setBackupPw] = useState("");
+
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
+
+  const showNotice = (msg: string) => {
+    setErrorNotice(null);
+    setSavedNotice(msg);
+    setTimeout(() => setSavedNotice(null), 3000);
+  };
 
   const handleSave = async () => {
-    await onSave(form);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2500);
+    try {
+      await onSave(form);
+      showNotice("Settings saved.");
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUnlock = async () => {
+    if (!masterPw) {
+      setErrorNotice("Enter a master password to unlock or initialize the vault.");
+      return;
+    }
+    try {
+      await onUnlockVault(masterPw);
+      setMasterPw("");
+      showNotice("Encrypted local vault unlocked.");
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExport = async () => {
+    if (!backupPw) {
+      setErrorNotice("Enter a backup encryption password first.");
+      return;
+    }
+    try {
+      let path: string | null = null;
+      if (isTauriRuntime()) {
+        path = await saveDialog({
+          defaultPath: "nexssh-backup.nexsshbackup",
+          filters: [{ name: "NEXSSH Encrypted Backup", extensions: ["nexsshbackup"] }],
+        });
+      }
+      if (!path) return;
+      const count = await onExportBackup(path, backupPw);
+      setBackupPw("");
+      showNotice(`Encrypted backup exported (${count} connection profiles).`);
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImport = async () => {
+    if (!backupPw) {
+      setErrorNotice("Enter the backup decryption password first.");
+      return;
+    }
+    try {
+      let selected: string | string[] | null = null;
+      if (isTauriRuntime()) {
+        selected = await openDialog({
+          multiple: false,
+          filters: [{ name: "NEXSSH Encrypted Backup", extensions: ["nexsshbackup"] }],
+        });
+      }
+      const path = Array.isArray(selected) ? selected[0] : selected;
+      if (!path) return;
+      const count = await onImportBackup(path, backupPw);
+      setBackupPw("");
+      showNotice(`Restored ${count} connection profiles from encrypted backup.`);
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-3xl">
+    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-4xl">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-nex-text">Application Settings</h1>
           <p className="text-xs text-nex-muted">
-            Configure terminal rendering, SSH defaults, appearance, and security policy.
+            Configure terminal rendering, SSH defaults, encrypted local vault, backups, and known hosts.
           </p>
         </div>
         <button
@@ -38,7 +141,12 @@ export function SettingsView({ settings, onSave }: SettingsViewProps) {
 
       {savedNotice && (
         <div className="rounded-lg border border-nex-success/40 bg-nex-success/10 px-4 py-2 text-xs text-nex-success">
-          Settings saved.
+          {savedNotice}
+        </div>
+      )}
+      {errorNotice && (
+        <div className="rounded-lg border border-nex-error/40 bg-nex-error/10 px-4 py-2 text-xs text-nex-error">
+          {errorNotice}
         </div>
       )}
 
@@ -117,8 +225,151 @@ export function SettingsView({ settings, onSave }: SettingsViewProps) {
             onChange={(e) => setForm({ ...form, requireMasterPassword: e.target.checked })}
             className="h-4 w-4 rounded border-nex-border bg-nex-bg"
           />
-          Require Master Password when OS keyring is unavailable
+          Require Master Password lock screen when encrypted vault is initialized
         </label>
+      </section>
+
+      {/* Fallback Encrypted Vault & Master Password */}
+      <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-nex-text">
+              <KeyRound className="h-4 w-4 text-nex-accent" />
+              Encrypted Local Vault (Argon2id + AES-256-GCM)
+            </h2>
+            <p className="text-xs text-nex-muted">
+              Fallback encrypted storage (`vault.enc`, mode 0600) when Linux Secret Service is unavailable.
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+              vaultStatus.unlocked
+                ? "bg-nex-success/15 text-nex-success"
+                : "bg-nex-warning/15 text-nex-warning"
+            }`}
+          >
+            {vaultStatus.unlocked
+              ? `Unlocked (${vaultStatus.secretCount} secrets)`
+              : vaultStatus.initialized
+                ? "Locked"
+                : "Not Initialized"}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          {!vaultStatus.unlocked ? (
+            <>
+              <input
+                type="password"
+                value={masterPw}
+                onChange={(e) => setMasterPw(e.target.value)}
+                placeholder={
+                  vaultStatus.initialized ? "Enter master password..." : "Create master password..."
+                }
+                className="flex-1 min-w-[220px] rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text"
+              />
+              <button
+                type="button"
+                onClick={() => void handleUnlock()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-nex-primary px-3.5 py-2 font-semibold text-white hover:bg-nex-primary/90"
+              >
+                <Unlock className="h-3.5 w-3.5" />
+                {vaultStatus.initialized ? "Unlock Vault" : "Initialize Vault"}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void onLockVault()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-nex-border bg-nex-bg px-3.5 py-2 font-semibold text-nex-text hover:border-nex-warning"
+            >
+              <Lock className="h-3.5 w-3.5 text-nex-warning" />
+              Lock Vault
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Encrypted Backup Bundle */}
+      <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-4">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-nex-text">
+            <ShieldCheck className="h-4 w-4 text-nex-primary" />
+            Encrypted Workspace Backup (.nexsshbackup)
+          </h2>
+          <p className="text-xs text-nex-muted">
+            Export or restore profiles, groups, tunnels, commands, snippets, known hosts, and accessible credentials encrypted with Argon2id + AES-256-GCM.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <input
+            type="password"
+            value={backupPw}
+            onChange={(e) => setBackupPw(e.target.value)}
+            placeholder="Backup encryption / decryption password..."
+            className="flex-1 min-w-[220px] rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text"
+          />
+          <button
+            type="button"
+            onClick={() => void handleExport()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-nex-border bg-nex-bg px-3.5 py-2 font-semibold text-nex-text hover:border-nex-accent"
+          >
+            <Download className="h-3.5 w-3.5 text-nex-accent" />
+            Export Backup
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleImport()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-nex-border bg-nex-bg px-3.5 py-2 font-semibold text-nex-text hover:border-nex-primary"
+          >
+            <Upload className="h-3.5 w-3.5 text-nex-primary" />
+            Import Backup
+          </button>
+        </div>
+      </section>
+
+      {/* Known Hosts Manager */}
+      <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold text-nex-text">Trusted SSH Known Hosts</h2>
+          <p className="text-xs text-nex-muted">
+            Host key fingerprints verified by TOFU or manual approval ({knownHosts.length} trusted).
+          </p>
+        </div>
+        {knownHosts.length === 0 ? (
+          <p className="text-xs text-nex-muted">No trusted host keys stored yet.</p>
+        ) : (
+          <div className="divide-y divide-nex-border rounded-lg border border-nex-border bg-nex-bg">
+            {knownHosts.map((kh) => (
+              <div
+                key={kh.id}
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono font-semibold text-nex-text">
+                    {kh.host}:{kh.port}{" "}
+                    <span className="ml-2 text-nex-accent">{kh.keyType}</span>
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-nex-muted">
+                    {kh.fingerprint}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Remove trusted host key for ${kh.host}:${kh.port}?`)) {
+                      void onDeleteKnownHost(kh.id);
+                    }
+                  }}
+                  title="Revoke host key"
+                  className="rounded p-1.5 text-nex-muted hover:bg-nex-error/15 hover:text-nex-error"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

@@ -41,7 +41,15 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the complete system diagr
 
 ---
 
-## Ubuntu Installation (When Release Artifacts Are Built)
+## Ubuntu Installation (When Release Artifacts Are Published)
+
+Once a GitHub Release (`v*.*.*`) is published via `.github/workflows/release.yml`, install and launch NEXSSH with one command:
+
+```bash
+curl -fsSL https://github.com/<OWNER>/<REPO>/releases/latest/download/install.sh | bash -s -- --launch
+```
+
+Or install manually from the release assets:
 
 ```bash
 # Install DEB package on Ubuntu 22.04 / 24.04 (amd64)
@@ -50,6 +58,12 @@ sudo apt install ./nexssh_amd64.deb
 # Or run the AppImage directly (requires libfuse2 on Ubuntu 22.04+)
 chmod +x NEXSSH_*.AppImage
 ./NEXSSH_*.AppImage
+```
+
+To build, install the `.deb`, and launch locally on Ubuntu right now from this repository:
+
+```bash
+./scripts/bootstrap-ubuntu.sh
 ```
 
 ---

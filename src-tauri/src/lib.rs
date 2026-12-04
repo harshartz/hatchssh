@@ -1,14 +1,18 @@
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod local_fs;
 pub mod secrets;
 pub mod ssh_config;
+pub mod ssh_engine;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 use commands::AppState;
 use db::Database;
+use secrets::VaultState;
+use ssh_engine::SessionManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,8 +28,12 @@ pub fn run() {
                 .expect("failed to resolve app data directory");
             let db_path = app_data_dir.join("nexssh.db");
             let database = Database::open(&db_path).expect("failed to initialize SQLite database");
+            let vault = VaultState::new(&app_data_dir);
+            let ssh = Arc::new(SessionManager::new());
             app.manage(AppState {
-                db: Mutex::new(database),
+                db: Arc::new(Mutex::new(database)),
+                vault: Arc::new(Mutex::new(vault)),
+                ssh,
             });
             Ok(())
         })
@@ -38,13 +46,38 @@ pub fn run() {
             commands::toggle_favorite,
             commands::list_groups,
             commands::create_group,
+            commands::update_group,
+            commands::delete_group,
             commands::list_ssh_keys,
+            commands::save_ssh_key,
+            commands::delete_ssh_key,
             commands::list_tunnels,
+            commands::save_tunnel,
+            commands::delete_tunnel,
             commands::list_commands,
+            commands::save_command,
+            commands::toggle_command_favorite,
+            commands::delete_command,
+            commands::list_snippets,
+            commands::save_snippet,
+            commands::delete_snippet,
+            commands::list_known_hosts,
+            commands::delete_known_host,
             commands::list_history,
             commands::clear_history,
+            commands::list_transfers,
+            commands::get_local_home_dir,
+            commands::list_local_directory,
+            commands::create_local_directory,
+            commands::rename_local_entry,
+            commands::delete_local_entry,
             commands::get_settings,
             commands::update_settings,
+            commands::get_vault_status,
+            commands::unlock_vault,
+            commands::lock_vault_cmd,
+            commands::export_encrypted_backup,
+            commands::import_encrypted_backup,
             commands::test_ssh_connection,
             commands::open_ssh_session,
             commands::send_terminal_input,

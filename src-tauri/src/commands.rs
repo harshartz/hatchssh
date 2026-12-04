@@ -1,4 +1,7 @@
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -8,14 +11,27 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::db::{
-    AppSettings, CommandItem, ConnectionProfile, Database, ServerGroup, SessionHistoryRecord,
-    SshKeyRecord, TunnelProfile, UpsertConnectionPayload,
+    AppSettings, CommandItem, ConnectionProfile, Database, KnownHostRecord, ServerGroup,
+    SessionHistoryRecord, SnippetItem, SshKeyRecord, TransferRecord, TunnelProfile,
+    UpsertCommandPayload, UpsertConnectionPayload, UpsertSnippetPayload, UpsertSshKeyPayload,
+    UpsertTunnelPayload,
 };
 use crate::error::{AppError, AppResult};
-use crate::secrets::{delete_keyring_secret, store_keyring_secret};
+use crate::local_fs::{
+    create_local_directory as fs_create_dir, default_home_dir, delete_local_entry as fs_delete,
+    list_local_directory as fs_list_dir, rename_local_entry as fs_rename, LocalDirectoryListing,
+    LocalFileEntry,
+};
+use crate::secrets::{
+    decrypt_backup_bundle, delete_keyring_secret, encrypt_backup_bundle, get_keyring_secret,
+    store_keyring_secret, write_private_file, VaultState, VaultStatus,
+};
+use crate::ssh_engine::{expand_tilde, spawn_ssh_session, AuthCredentials, SessionManager};
 
 pub struct AppState {
-    pub db: Mutex<Database>,
+    pub db: Arc<Mutex<Database>>,
+    pub vault: Arc<Mutex<VaultState>>,
+    pub ssh: Arc<SessionManager>,
 }
 
 #[derive(Debug, Serialize)]
@@ -43,16 +59,71 @@ pub struct OpenSessionResponse {
     pub session_id: String,
 }
 
+fn lock_db<'a>(state: &'a State<'_, AppState>) -> AppResult<std::sync::MutexGuard<'a, Database>> {
+    state
+        .db
+        .lock()
+        .map_err(|_| AppError::Validation("DB lock poisoned".into()))
+}
+
+fn lock_vault<'a>(
+    state: &'a State<'_, AppState>,
+) -> AppResult<std::sync::MutexGuard<'a, VaultState>> {
+    state
+        .vault
+        .lock()
+        .map_err(|_| AppError::Validation("Vault lock poisoned".into()))
+}
+
+fn store_secret_with_fallback(
+    state: &State<'_, AppState>,
+    secret_ref: &str,
+    secret_value: &str,
+) -> AppResult<()> {
+    match store_keyring_secret(secret_ref, secret_value) {
+        Ok(()) => Ok(()),
+        Err(keyring_err) => {
+            let mut vault = lock_vault(state)?;
+            if vault.is_unlocked() {
+                vault.store_secret(secret_ref, secret_value)
+            } else {
+                Err(AppError::SecretStorage(format!(
+                    "{keyring_err}. Unlock the local encrypted vault to store secrets without OS keyring."
+                )))
+            }
+        }
+    }
+}
+
+fn get_secret_with_fallback(
+    state: &State<'_, AppState>,
+    secret_ref: &str,
+) -> AppResult<Option<String>> {
+    if let Ok(Some(val)) = get_keyring_secret(secret_ref) {
+        return Ok(Some(val));
+    }
+    let vault = lock_vault(state)?;
+    vault.get_secret(secret_ref)
+}
+
+fn delete_secret_with_fallback(state: &State<'_, AppState>, secret_ref: &str) {
+    let _ = delete_keyring_secret(secret_ref);
+    if let Ok(mut vault) = state.vault.lock() {
+        let _ = vault.delete_secret(secret_ref);
+    }
+}
+
 #[tauri::command]
-pub fn get_dashboard_stats(state: State<'_, AppState>) -> AppResult<DashboardStats> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+pub async fn get_dashboard_stats(state: State<'_, AppState>) -> AppResult<DashboardStats> {
+    let active_sessions = state.ssh.active_session_count().await;
+    let db = lock_db(&state)?;
     let conns = db.list_connections()?;
     let groups = db.list_groups()?;
     Ok(DashboardStats {
         total_servers: conns.len(),
         online_servers: conns.iter().filter(|c| c.last_status == "online").count(),
         offline_servers: conns.iter().filter(|c| c.last_status == "offline").count(),
-        active_sessions: 0,
+        active_sessions,
         favorite_count: conns.iter().filter(|c| c.is_favorite).count(),
         group_count: groups.len(),
     })
@@ -60,7 +131,7 @@ pub fn get_dashboard_stats(state: State<'_, AppState>) -> AppResult<DashboardSta
 
 #[tauri::command]
 pub fn list_connections(state: State<'_, AppState>) -> AppResult<Vec<ConnectionProfile>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.list_connections()
 }
 
@@ -69,10 +140,17 @@ pub fn save_connection(
     state: State<'_, AppState>,
     payload: UpsertConnectionPayload,
 ) -> AppResult<ConnectionProfile> {
+    let existing_ref = if let Some(id) = payload.id.as_deref() {
+        let db = lock_db(&state)?;
+        db.get_connection_secret_ref(id)?
+    } else {
+        None
+    };
+
     let secret_ref = if let Some(secret) = payload.password_or_passphrase.as_deref() {
         if !secret.is_empty() {
-            let ref_id = Uuid::new_v4().to_string();
-            store_keyring_secret(&ref_id, secret)?;
+            let ref_id = existing_ref.unwrap_or_else(|| Uuid::new_v4().to_string());
+            store_secret_with_fallback(&state, &ref_id, secret)?;
             Some(ref_id)
         } else {
             None
@@ -81,15 +159,18 @@ pub fn save_connection(
         None
     };
 
-    let mut db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let mut db = lock_db(&state)?;
     db.save_connection(&payload, secret_ref)
 }
 
 #[tauri::command]
 pub fn delete_connection(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
-    if let Some(secret_ref) = db.delete_connection(&id)? {
-        let _ = delete_keyring_secret(&secret_ref);
+    let secret_ref = {
+        let db = lock_db(&state)?;
+        db.delete_connection(&id)?
+    };
+    if let Some(ref_id) = secret_ref {
+        delete_secret_with_fallback(&state, &ref_id);
     }
     Ok(())
 }
@@ -99,7 +180,7 @@ pub fn duplicate_connection(
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<ConnectionProfile> {
-    let mut db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let mut db = lock_db(&state)?;
     let orig = db.get_connection(&id)?;
     let dup = UpsertConnectionPayload {
         id: None,
@@ -124,13 +205,13 @@ pub fn duplicate_connection(
 
 #[tauri::command]
 pub fn toggle_favorite(state: State<'_, AppState>, id: String) -> AppResult<ConnectionProfile> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.toggle_favorite(&id)
 }
 
 #[tauri::command]
 pub fn list_groups(state: State<'_, AppState>) -> AppResult<Vec<ServerGroup>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.list_groups()
 }
 
@@ -141,43 +222,213 @@ pub fn create_group(
     parent_id: Option<String>,
     color: String,
 ) -> AppResult<ServerGroup> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.create_group(&name, parent_id, &color)
 }
 
 #[tauri::command]
+pub fn update_group(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    parent_id: Option<String>,
+    color: String,
+) -> AppResult<ServerGroup> {
+    let db = lock_db(&state)?;
+    db.update_group(&id, &name, parent_id, &color)
+}
+
+#[tauri::command]
+pub fn delete_group(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let db = lock_db(&state)?;
+    db.delete_group(&id)
+}
+
+#[tauri::command]
 pub fn list_ssh_keys(state: State<'_, AppState>) -> AppResult<Vec<SshKeyRecord>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.list_ssh_keys()
 }
 
 #[tauri::command]
-pub fn list_tunnels(state: State<'_, AppState>) -> AppResult<Vec<TunnelProfile>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
-    db.list_tunnels()
+pub fn save_ssh_key(
+    state: State<'_, AppState>,
+    payload: UpsertSshKeyPayload,
+) -> AppResult<SshKeyRecord> {
+    let existing_ref = if let Some(id) = payload.id.as_deref() {
+        let db = lock_db(&state)?;
+        Some(db.get_ssh_key_with_ref(id)?.private_key_ref)
+    } else {
+        None
+    };
+
+    let private_key_ref = existing_ref.unwrap_or_else(|| Uuid::new_v4().to_string());
+    if let Some(pem) = payload.private_key_pem.as_deref() {
+        if !pem.trim().is_empty() {
+            store_secret_with_fallback(&state, &private_key_ref, pem.trim())?;
+        }
+    }
+    if let Some(pass) = payload.passphrase.as_deref() {
+        if !pass.is_empty() {
+            let pass_ref = format!("{private_key_ref}:passphrase");
+            store_secret_with_fallback(&state, &pass_ref, pass)?;
+        }
+    }
+
+    let db = lock_db(&state)?;
+    db.save_ssh_key(&payload, &private_key_ref)
+}
+
+#[tauri::command]
+pub fn delete_ssh_key(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let private_key_ref = {
+        let db = lock_db(&state)?;
+        db.delete_ssh_key(&id)?
+    };
+    delete_secret_with_fallback(&state, &private_key_ref);
+    delete_secret_with_fallback(&state, &format!("{private_key_ref}:passphrase"));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_tunnels(state: State<'_, AppState>) -> AppResult<Vec<TunnelProfile>> {
+    let mut list = {
+        let db = lock_db(&state)?;
+        db.list_tunnels()?
+    };
+    for item in &mut list {
+        item.is_active = state.ssh.is_tunnel_active(&item.id).await;
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn save_tunnel(
+    state: State<'_, AppState>,
+    payload: UpsertTunnelPayload,
+) -> AppResult<TunnelProfile> {
+    let db = lock_db(&state)?;
+    db.save_tunnel(&payload)
+}
+
+#[tauri::command]
+pub fn delete_tunnel(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let db = lock_db(&state)?;
+    db.delete_tunnel(&id)
 }
 
 #[tauri::command]
 pub fn list_commands(state: State<'_, AppState>) -> AppResult<Vec<CommandItem>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.list_commands()
 }
 
 #[tauri::command]
+pub fn save_command(
+    state: State<'_, AppState>,
+    payload: UpsertCommandPayload,
+) -> AppResult<CommandItem> {
+    let db = lock_db(&state)?;
+    db.save_command(&payload)
+}
+
+#[tauri::command]
+pub fn toggle_command_favorite(state: State<'_, AppState>, id: String) -> AppResult<CommandItem> {
+    let db = lock_db(&state)?;
+    db.toggle_command_favorite(&id)
+}
+
+#[tauri::command]
+pub fn delete_command(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let db = lock_db(&state)?;
+    db.delete_command(&id)
+}
+
+#[tauri::command]
+pub fn list_snippets(state: State<'_, AppState>) -> AppResult<Vec<SnippetItem>> {
+    let db = lock_db(&state)?;
+    db.list_snippets()
+}
+
+#[tauri::command]
+pub fn save_snippet(
+    state: State<'_, AppState>,
+    payload: UpsertSnippetPayload,
+) -> AppResult<SnippetItem> {
+    let db = lock_db(&state)?;
+    db.save_snippet(&payload)
+}
+
+#[tauri::command]
+pub fn delete_snippet(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let db = lock_db(&state)?;
+    db.delete_snippet(&id)
+}
+
+#[tauri::command]
+pub fn list_known_hosts(state: State<'_, AppState>) -> AppResult<Vec<KnownHostRecord>> {
+    let db = lock_db(&state)?;
+    db.list_known_hosts()
+}
+
+#[tauri::command]
+pub fn delete_known_host(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let db = lock_db(&state)?;
+    db.delete_known_host(&id)
+}
+
+#[tauri::command]
 pub fn list_history(state: State<'_, AppState>) -> AppResult<Vec<SessionHistoryRecord>> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.list_history()
 }
 
 #[tauri::command]
 pub fn clear_history(state: State<'_, AppState>) -> AppResult<()> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.clear_history()
 }
 
 #[tauri::command]
+pub fn list_transfers(state: State<'_, AppState>) -> AppResult<Vec<TransferRecord>> {
+    let db = lock_db(&state)?;
+    db.list_transfers()
+}
+
+#[tauri::command]
+pub fn get_local_home_dir() -> String {
+    default_home_dir()
+}
+
+#[tauri::command]
+pub fn list_local_directory(
+    path: String,
+    include_hidden: bool,
+) -> AppResult<LocalDirectoryListing> {
+    fs_list_dir(&path, include_hidden)
+}
+
+#[tauri::command]
+pub fn create_local_directory(
+    parent_path: String,
+    folder_name: String,
+) -> AppResult<LocalFileEntry> {
+    fs_create_dir(&parent_path, &folder_name)
+}
+
+#[tauri::command]
+pub fn rename_local_entry(old_path: String, new_name: String) -> AppResult<String> {
+    fs_rename(&old_path, &new_name)
+}
+
+#[tauri::command]
+pub fn delete_local_entry(path: String) -> AppResult<()> {
+    fs_delete(&path)
+}
+
+#[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.get_settings()
 }
 
@@ -186,8 +437,89 @@ pub fn update_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> AppResult<AppSettings> {
-    let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+    let db = lock_db(&state)?;
     db.update_settings(&settings)
+}
+
+#[tauri::command]
+pub fn get_vault_status(state: State<'_, AppState>) -> AppResult<VaultStatus> {
+    let vault = lock_vault(&state)?;
+    Ok(vault.status())
+}
+
+#[tauri::command]
+pub fn unlock_vault(state: State<'_, AppState>, master_password: String) -> AppResult<VaultStatus> {
+    let mut vault = lock_vault(&state)?;
+    vault.unlock_or_init(&master_password)
+}
+
+#[tauri::command]
+pub fn lock_vault_cmd(state: State<'_, AppState>) -> AppResult<VaultStatus> {
+    let mut vault = lock_vault(&state)?;
+    Ok(vault.lock())
+}
+
+#[tauri::command]
+pub fn export_encrypted_backup(
+    state: State<'_, AppState>,
+    file_path: String,
+    backup_password: String,
+) -> AppResult<usize> {
+    if file_path.trim().is_empty() {
+        return Err(AppError::Validation("Backup file path is required".into()));
+    }
+    let data = {
+        let db = lock_db(&state)?;
+        db.export_backup_data()?
+    };
+
+    let mut secrets = HashMap::new();
+    for conn in &data.connections {
+        if let Some(secret_ref) = conn.secret_ref.as_deref() {
+            if let Ok(Some(val)) = get_secret_with_fallback(&state, secret_ref) {
+                secrets.insert(secret_ref.to_string(), val);
+            }
+        }
+    }
+    for key in &data.ssh_keys {
+        if let Ok(Some(val)) = get_secret_with_fallback(&state, &key.private_key_ref) {
+            secrets.insert(key.private_key_ref.clone(), val);
+        }
+        let pass_ref = format!("{}:passphrase", key.private_key_ref);
+        if let Ok(Some(pass)) = get_secret_with_fallback(&state, &pass_ref) {
+            secrets.insert(pass_ref, pass);
+        }
+    }
+
+    let count = data.connections.len();
+    let encrypted = encrypt_backup_bundle(data, secrets, &backup_password)?;
+    write_private_file(Path::new(&file_path), &encrypted)?;
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn import_encrypted_backup(
+    state: State<'_, AppState>,
+    file_path: String,
+    backup_password: String,
+) -> AppResult<usize> {
+    if file_path.trim().is_empty() {
+        return Err(AppError::Validation("Backup file path is required".into()));
+    }
+    let raw = fs::read(Path::new(&file_path))?;
+    let bundle = decrypt_backup_bundle(&raw, &backup_password)?;
+    let count = bundle.data.connections.len();
+
+    {
+        let mut db = lock_db(&state)?;
+        db.import_backup_data(&bundle.data)?;
+    }
+
+    for (secret_ref, secret_val) in bundle.secrets {
+        let _ = store_secret_with_fallback(&state, &secret_ref, &secret_val);
+    }
+
+    Ok(count)
 }
 
 #[tauri::command]
@@ -196,7 +528,7 @@ pub async fn test_ssh_connection(
     id: String,
 ) -> AppResult<ReachabilityResult> {
     let (host, port, timeout_secs) = {
-        let db = state.db.lock().map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
+        let db = lock_db(&state)?;
         let conn = db.get_connection(&id)?;
         (conn.host, conn.port, conn.connect_timeout_secs)
     };
@@ -211,16 +543,8 @@ pub async fn test_ssh_connection(
 
     let latency_ms = start.elapsed().as_millis();
     let (reachable, status, message) = match res {
-        Ok(Ok(_stream)) => (
-            true,
-            "online",
-            format!("TCP endpoint {addr} is reachable"),
-        ),
-        Ok(Err(e)) => (
-            false,
-            "offline",
-            format!("Connection to {addr} failed: {e}"),
-        ),
+        Ok(Ok(_stream)) => (true, "online", format!("TCP endpoint {addr} is reachable")),
+        Ok(Err(e)) => (false, "offline", format!("Connection to {addr} failed: {e}")),
         Err(_) => (
             false,
             "offline",
@@ -239,33 +563,181 @@ pub async fn test_ssh_connection(
     })
 }
 
+fn resolve_connection_credentials(
+    state: &State<'_, AppState>,
+    profile: &ConnectionProfile,
+) -> AppResult<AuthCredentials> {
+    match profile.auth_method.as_str() {
+        "password" => {
+            let secret_ref = profile.secret_ref.as_deref().ok_or_else(|| {
+                AppError::Ssh(
+                    "No password saved for this connection. Edit the connection profile and enter a password."
+                        .into(),
+                )
+            })?;
+            let password = get_secret_with_fallback(state, secret_ref)?.ok_or_else(|| {
+                AppError::Ssh(
+                    "Saved password could not be retrieved from keyring/vault. Unlock the local vault or re-enter the password."
+                        .into(),
+                )
+            })?;
+            Ok(AuthCredentials::Password(password))
+        }
+        "private_key" => {
+            let conn_passphrase = match profile.secret_ref.as_deref() {
+                Some(ref_id) => get_secret_with_fallback(state, ref_id)?,
+                None => None,
+            };
+
+            if let Some(ssh_key_id) = profile.ssh_key_id.as_deref() {
+                let key_with_ref = {
+                    let db = lock_db(state)?;
+                    db.get_ssh_key_with_ref(ssh_key_id)?
+                };
+                let pem = get_secret_with_fallback(state, &key_with_ref.private_key_ref)?
+                    .ok_or_else(|| {
+                        AppError::Ssh(format!(
+                            "Private key material for '{}' was not found in keyring/vault.",
+                            key_with_ref.record.name
+                        ))
+                    })?;
+                let passphrase = match conn_passphrase {
+                    Some(p) => Some(p),
+                    None => get_secret_with_fallback(
+                        state,
+                        &format!("{}:passphrase", key_with_ref.private_key_ref),
+                    )?,
+                };
+                let key = russh::keys::decode_secret_key(&pem, passphrase.as_deref()).map_err(
+                    |e| {
+                        AppError::Ssh(format!(
+                            "Failed to decode SSH key '{}': {e}",
+                            key_with_ref.record.name
+                        ))
+                    },
+                )?;
+                return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
+            }
+
+            if let Some(identity_file) = profile
+                .identity_file
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let resolved = expand_tilde(identity_file);
+                let key = russh::keys::load_secret_key(&resolved, conn_passphrase.as_deref())
+                    .map_err(|e| {
+                        AppError::Ssh(format!(
+                            "Failed to load identity file '{}': {e}",
+                            resolved.display()
+                        ))
+                    })?;
+                return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
+            }
+
+            for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"] {
+                let resolved = expand_tilde(candidate);
+                if !resolved.exists() {
+                    continue;
+                }
+                match russh::keys::load_secret_key(&resolved, conn_passphrase.as_deref()) {
+                    Ok(key) => return Ok(AuthCredentials::PrivateKey(Arc::new(key))),
+                    Err(russh::keys::Error::KeyIsEncrypted) => {
+                        return Err(AppError::Ssh(format!(
+                            "Default SSH key '{}' is encrypted. Edit the connection profile and enter its passphrase.",
+                            resolved.display()
+                        )));
+                    }
+                    Err(_) => continue,
+                }
+            }
+
+            Err(AppError::Ssh(
+                "No SSH key or identity file configured, and no usable default key (~/.ssh/id_ed25519, id_ecdsa, id_rsa) was found."
+                    .into(),
+            ))
+        }
+        "agent" => Ok(AuthCredentials::Agent),
+        other => Err(AppError::Validation(format!(
+            "Unsupported authentication method: {other}"
+        ))),
+    }
+}
+
 #[tauri::command]
 pub async fn open_ssh_session(
-    _state: State<'_, AppState>,
-    _connection_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
 ) -> AppResult<OpenSessionResponse> {
-    Err(AppError::Ssh(
-        "Phase 2 SSH PTY engine (russh) is scheduled next; Phase 1 scaffold handles storage, keyring, and TCP reachability."
-            .into(),
-    ))
+    let profile = {
+        let db = lock_db(&state)?;
+        db.get_connection(&connection_id)?
+    };
+    let credentials = resolve_connection_credentials(&state, &profile)?;
+    let session_id = spawn_ssh_session(
+        app,
+        Arc::clone(&state.db),
+        Arc::clone(&state.ssh),
+        profile,
+        credentials,
+    )
+    .await?;
+    Ok(OpenSessionResponse { session_id })
 }
 
 #[tauri::command]
-pub async fn send_terminal_input(_session_id: String, _data: String) -> AppResult<()> {
-    Err(AppError::Ssh("Interactive SSH PTY engine not yet attached (Phase 2).".into()))
+pub async fn send_terminal_input(
+    state: State<'_, AppState>,
+    session_id: String,
+    data: String,
+) -> AppResult<()> {
+    state.ssh.send_input(&session_id, data.into_bytes()).await
 }
 
 #[tauri::command]
-pub async fn resize_terminal(_session_id: String, _cols: u16, _rows: u16) -> AppResult<()> {
+pub async fn resize_terminal(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    state
+        .ssh
+        .attach_or_resize_terminal(Some(&app), &session_id, cols, rows)
+        .await
+}
+
+#[tauri::command]
+pub async fn close_ssh_session(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
+    state.ssh.remove_session(&session_id).await;
+    if let Ok(db) = state.db.lock() {
+        let _ = db.finish_session_record(&session_id, "closed");
+    }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn close_ssh_session(_session_id: String) -> AppResult<()> {
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn resolve_host_key_prompt(_request_id: String, _trust: bool) -> AppResult<()> {
+pub async fn resolve_host_key_prompt(
+    state: State<'_, AppState>,
+    request_id: String,
+    trust: bool,
+) -> AppResult<()> {
+    if let Some(verified) = state
+        .ssh
+        .resolve_host_key_prompt(&request_id, trust)
+        .await?
+    {
+        let db = lock_db(&state)?;
+        db.upsert_known_host(
+            &verified.host,
+            verified.port,
+            &verified.key_type,
+            &verified.fingerprint,
+            &verified.public_key_b64,
+        )?;
+    }
     Ok(())
 }

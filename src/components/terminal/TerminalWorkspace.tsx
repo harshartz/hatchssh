@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/tauri";
-import type { TerminalTab } from "@/types/nexssh";
+import type { SessionStatus, SessionStatusEvent, TerminalTab } from "@/types/nexssh";
 
 interface TerminalWorkspaceProps {
   tabs: TerminalTab[];
@@ -27,6 +27,7 @@ interface TerminalWorkspaceProps {
   onSelectTab: (sessionId: string) => void;
   onCloseTab: (sessionId: string) => void;
   onReconnectTab: (sessionId: string) => void;
+  onTabStatusChange?: (sessionId: string, status: SessionStatus, errorMessage?: string) => void;
   onNewTabPrompt: () => void;
 }
 
@@ -35,15 +36,26 @@ interface XTermPaneProps {
   fontFamily: string;
   fontSize: number;
   scrollback: number;
+  onTabStatusChange?: (sessionId: string, status: SessionStatus, errorMessage?: string) => void;
 }
 
-function XTermPane({ tab, fontFamily, fontSize, scrollback }: XTermPaneProps) {
+function XTermPane({
+  tab,
+  fontFamily,
+  fontSize,
+  scrollback,
+  onTabStatusChange,
+}: XTermPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const initialStatusRef = useRef(tab.status);
+  const initialErrorRef = useRef(tab.errorMessage);
+  const statusCallbackRef = useRef(onTabStatusChange);
+  statusCallbackRef.current = onTabStatusChange;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -76,15 +88,20 @@ function XTermPane({ tab, fontFamily, fontSize, scrollback }: XTermPaneProps) {
     searchRef.current = searchAddon;
 
     term.writeln(
-      `\x1b[36m[NEXSSH]\x1b[0m Target: ${tab.username}@${tab.host} (${tab.status})`
+      `\x1b[36m[NEXSSH]\x1b[0m Target: ${tab.username}@${tab.host} (${initialStatusRef.current})`
     );
-    if (tab.errorMessage) {
-      term.writeln(`\x1b[31m[Error]\x1b[0m ${tab.errorMessage}`);
+    if (initialErrorRef.current) {
+      term.writeln(`\x1b[31m[Error]\x1b[0m ${initialErrorRef.current}`);
     } else if (!isTauriRuntime()) {
       term.writeln(
         `\x1b[33m[Notice]\x1b[0m Live SSH PTY requires the Tauri desktop backend ("npx tauri dev").`
       );
     }
+
+    let disposed = false;
+    let listenersReady = false;
+    let unlistenOutput: (() => void) | undefined;
+    let unlistenStatus: (() => void) | undefined;
 
     const inputDisp = term.onData((data) => {
       if (isTauriRuntime()) {
@@ -94,28 +111,47 @@ function XTermPane({ tab, fontFamily, fontSize, scrollback }: XTermPaneProps) {
 
     const resizeObserver = new ResizeObserver(() => {
       fitAddon.fit();
-      if (isTauriRuntime()) {
-        void api.resizeTerminal(tab.sessionId, term.cols, term.rows);
+      if (isTauriRuntime() && listenersReady) {
+        void api.resizeTerminal(tab.sessionId, term.cols, term.rows).catch(() => undefined);
       }
     });
     resizeObserver.observe(el);
 
-    let unlisten: (() => void) | undefined;
     if (isTauriRuntime()) {
-      void listen<string>(`ssh://output/${tab.sessionId}`, (event) => {
-        term.write(event.payload);
-      }).then((fn) => {
-        unlisten = fn;
+      void Promise.all([
+        listen<string>(`ssh://output/${tab.sessionId}`, (event) => {
+          term.write(event.payload);
+        }),
+        listen<SessionStatusEvent>(`ssh://status/${tab.sessionId}`, (event) => {
+          const { status, errorMessage } = event.payload;
+          statusCallbackRef.current?.(tab.sessionId, status, errorMessage);
+          if (errorMessage) {
+            term.writeln(`\r\n\x1b[31m[Session ${status}]\x1b[0m ${errorMessage}`);
+          }
+        }),
+      ]).then(([offOut, offStatus]) => {
+        if (disposed) {
+          offOut();
+          offStatus();
+          return;
+        }
+        unlistenOutput = offOut;
+        unlistenStatus = offStatus;
+        listenersReady = true;
+        fitAddon.fit();
+        void api.resizeTerminal(tab.sessionId, term.cols, term.rows).catch(() => undefined);
       });
     }
 
     return () => {
-      unlisten?.();
+      disposed = true;
+      unlistenOutput?.();
+      unlistenStatus?.();
       inputDisp.dispose();
       resizeObserver.disconnect();
       term.dispose();
     };
-  }, [tab.sessionId, tab.host, tab.username, tab.status, tab.errorMessage, fontFamily, fontSize, scrollback]);
+  }, [tab.sessionId, tab.host, tab.username, fontFamily, fontSize, scrollback]);
 
   return (
     <div className="flex h-full flex-col bg-nex-bg">
@@ -189,6 +225,7 @@ export function TerminalWorkspace({
   onSelectTab,
   onCloseTab,
   onReconnectTab,
+  onTabStatusChange,
   onNewTabPrompt,
 }: TerminalWorkspaceProps) {
   const [splitMode, setSplitMode] = useState<"single" | "vertical" | "horizontal">("single");
@@ -336,6 +373,7 @@ export function TerminalWorkspace({
             fontFamily={fontFamily}
             fontSize={fontSize}
             scrollback={scrollback}
+            onTabStatusChange={onTabStatusChange}
           />
         ))}
       </div>

@@ -1,18 +1,106 @@
-import { Network } from "lucide-react";
-import type { TunnelProfile } from "@/types/nexssh";
+import { useState } from "react";
+import { Edit2, Network, Plus, Trash2, X } from "lucide-react";
+import type { ConnectionProfile, TunnelProfile, UpsertTunnelPayload } from "@/types/nexssh";
 
 interface TunnelsViewProps {
   tunnels: TunnelProfile[];
+  connections: ConnectionProfile[];
+  onSaveTunnel: (payload: UpsertTunnelPayload) => Promise<void>;
+  onDeleteTunnel: (id: string) => Promise<void>;
 }
 
-export function TunnelsView({ tunnels }: TunnelsViewProps) {
+export function TunnelsView({
+  tunnels,
+  connections,
+  onSaveTunnel,
+  onDeleteTunnel,
+}: TunnelsViewProps) {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | undefined>(undefined);
+  const [name, setName] = useState("");
+  const [connectionId, setConnectionId] = useState("");
+  const [forwardingType, setForwardingType] = useState<"local" | "remote" | "dynamic">("local");
+  const [localHost, setLocalHost] = useState("127.0.0.1");
+  const [localPort, setLocalPort] = useState(5432);
+  const [remoteHost, setRemoteHost] = useState("127.0.0.1");
+  const [remotePort, setRemotePort] = useState(5432);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const openCreate = () => {
+    setEditingId(undefined);
+    setName("");
+    setConnectionId(connections[0]?.id ?? "");
+    setForwardingType("local");
+    setLocalHost("127.0.0.1");
+    setLocalPort(5432);
+    setRemoteHost("127.0.0.1");
+    setRemotePort(5432);
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const openEdit = (t: TunnelProfile) => {
+    setEditingId(t.id);
+    setName(t.name);
+    setConnectionId(t.connectionId);
+    setForwardingType(t.forwardingType);
+    setLocalHost(t.localHost);
+    setLocalPort(t.localPort);
+    setRemoteHost(t.remoteHost);
+    setRemotePort(t.remotePort);
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const handleSave = async () => {
+    if (!name.trim() || !connectionId) {
+      setError("Tunnel name and target SSH connection are required.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await onSaveTunnel({
+        id: editingId,
+        connectionId,
+        name: name.trim(),
+        forwardingType,
+        localHost: localHost.trim() || "127.0.0.1",
+        localPort: Number(localPort) || 1080,
+        remoteHost: forwardingType === "dynamic" ? "127.0.0.1" : remoteHost.trim() || "127.0.0.1",
+        remotePort: forwardingType === "dynamic" ? 0 : Number(remotePort) || 80,
+      });
+      setModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const connLabel = (id: string) => {
+    const c = connections.find((item) => item.id === id);
+    return c ? `${c.name} (${c.host})` : id;
+  };
+
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-nex-text">SSH Port Forwarding & SOCKS Tunnels</h1>
-        <p className="text-xs text-nex-muted">
-          Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) tunnels with automatic cleanup on exit.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-nex-text">SSH Port Forwarding & SOCKS Tunnels</h1>
+          <p className="text-xs text-nex-muted">
+            Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) tunnels with automatic cleanup on exit.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreate}
+          className="inline-flex items-center gap-2 rounded-lg bg-nex-primary px-3.5 py-2 text-xs font-semibold text-white hover:bg-nex-primary/90"
+        >
+          <Plus className="h-4 w-4" />
+          New Tunnel
+        </button>
       </div>
 
       {tunnels.length === 0 ? (
@@ -20,7 +108,7 @@ export function TunnelsView({ tunnels }: TunnelsViewProps) {
           <Network className="mx-auto mb-3 h-9 w-9 text-nex-secondary" />
           <p className="text-sm font-semibold text-nex-text">No Forwarding Profiles Configured</p>
           <p className="mt-1 text-xs text-nex-muted">
-            Tunnel lifecycle management will be connected to russh listeners in Phase 5.
+            Create a Local, Remote, or SOCKS5 forwarding rule tied to any saved SSH profile.
           </p>
         </div>
       ) : (
@@ -28,26 +116,187 @@ export function TunnelsView({ tunnels }: TunnelsViewProps) {
           {tunnels.map((t) => (
             <div
               key={t.id}
-              className="flex items-center justify-between rounded-xl border border-nex-border bg-nex-card p-4 text-xs"
+              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-nex-border bg-nex-card p-4 text-xs"
             >
               <div>
-                <div className="text-sm font-semibold text-nex-text">{t.name}</div>
-                <div className="font-mono text-nex-muted">
-                  {t.forwardingType.toUpperCase()} {t.localHost}:{t.localPort} → {t.remoteHost}:
-                  {t.remotePort}
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-nex-text">{t.name}</span>
+                  <span className="rounded bg-nex-bg px-2 py-0.5 text-[11px] font-semibold uppercase text-nex-accent">
+                    {t.forwardingType}
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-nex-muted">
+                  {t.forwardingType === "dynamic"
+                    ? `SOCKS5 ${t.localHost}:${t.localPort}`
+                    : `${t.localHost}:${t.localPort} → ${t.remoteHost}:${t.remotePort}`}
+                </div>
+                <div className="mt-1 text-[11px] text-nex-muted">
+                  Gateway: {connLabel(t.connectionId)}
                 </div>
               </div>
-              <span
-                className={`rounded-full px-2.5 py-1 font-semibold ${
-                  t.isActive
-                    ? "bg-nex-success/15 text-nex-success"
-                    : "bg-nex-bg text-nex-muted"
-                }`}
-              >
-                {t.isActive ? "Listening" : "Stopped"}
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full px-2.5 py-1 font-semibold ${
+                    t.isActive
+                      ? "bg-nex-success/15 text-nex-success"
+                      : "bg-nex-bg text-nex-muted"
+                  }`}
+                >
+                  {t.isActive ? "Listening" : "Stopped"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openEdit(t)}
+                  title="Edit tunnel"
+                  className="rounded-lg p-1.5 text-nex-muted hover:bg-nex-bg hover:text-nex-text"
+                >
+                  <Edit2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Delete tunnel "${t.name}"?`)) {
+                      void onDeleteTunnel(t.id);
+                    }
+                  }}
+                  title="Delete tunnel"
+                  className="rounded-lg p-1.5 text-nex-muted hover:bg-nex-error/15 hover:text-nex-error"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-nex-border bg-nex-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-nex-border px-6 py-4">
+              <h2 className="text-base font-bold text-nex-text">
+                {editingId ? "Edit Port Forwarding Tunnel" : "New Port Forwarding Tunnel"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg p-1 text-nex-muted hover:text-nex-text"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-6 text-xs">
+              {error && (
+                <div className="rounded-lg border border-nex-error/40 bg-nex-error/10 px-3 py-2 text-nex-error">
+                  {error}
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-nex-muted">Tunnel Name</label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Prod Postgres Forward"
+                  className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-nex-muted">Target SSH Server</label>
+                  <select
+                    value={connectionId}
+                    onChange={(e) => setConnectionId(e.target.value)}
+                    className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text"
+                  >
+                    <option value="">Select server...</option>
+                    {connections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-nex-muted">Forwarding Mode</label>
+                  <select
+                    value={forwardingType}
+                    onChange={(e) =>
+                      setForwardingType(e.target.value as "local" | "remote" | "dynamic")
+                    }
+                    className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 text-nex-text"
+                  >
+                    <option value="local">Local (-L)</option>
+                    <option value="remote">Remote (-R)</option>
+                    <option value="dynamic">Dynamic SOCKS5 (-D)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-nex-muted">Local Bind Host</label>
+                  <input
+                    type="text"
+                    value={localHost}
+                    onChange={(e) => setLocalHost(e.target.value)}
+                    className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 font-mono text-nex-text"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-nex-muted">Local Port</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={localPort}
+                    onChange={(e) => setLocalPort(Number(e.target.value))}
+                    className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 font-mono text-nex-text"
+                  />
+                </div>
+              </div>
+              {forwardingType !== "dynamic" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-nex-muted">Remote Host</label>
+                    <input
+                      type="text"
+                      value={remoteHost}
+                      onChange={(e) => setRemoteHost(e.target.value)}
+                      className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 font-mono text-nex-text"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-nex-muted">Remote Port</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={remotePort}
+                      onChange={(e) => setRemotePort(Number(e.target.value))}
+                      className="w-full rounded-lg border border-nex-border bg-nex-bg px-3 py-2 font-mono text-nex-text"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-nex-border px-6 py-4 text-xs">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-lg border border-nex-border px-4 py-2 text-nex-muted hover:text-nex-text"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                className="rounded-lg bg-nex-primary px-4 py-2 font-semibold text-white hover:bg-nex-primary/90 disabled:opacity-50"
+              >
+                Save Tunnel
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

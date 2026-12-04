@@ -49,37 +49,43 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 - [ ] **Pending:** Install host `apt` prerequisites, run `npm install`, `npm run build`, `cargo check`, `cargo test`, and `npx tauri dev` to verify Phase 1 compiles and launches cleanly
 
 ### Phase 2: Real SSH Core (`russh`)
-- [x] `known_hosts` DB table, host-key prompt types, and `HostKeyModal.tsx` UI scaffolded
-- [x] `commands.rs` IPC interface & `ssh_config.rs` validation scaffolded
-- [ ] **Pending:** Wire real `russh` async TCP connect, password + private-key auth, `check_server_key` callback -> Tauri host-key modal event, PTY allocation, and bidirectional terminal streaming in `src-tauri/src/ssh_engine.rs`
-- [ ] **Pending:** Integration tests against a local OpenSSH test server
+- [x] `known_hosts` DB table + full CRUD (`list_known_hosts`, `get_known_host`, `upsert_known_host`, `delete_known_host`), host-key prompt types, and `HostKeyModal.tsx` UI
+- [x] `ssh_engine.rs` `SessionManager` with active session registry, tunnel state tracking, and `tokio::sync::oneshot` host-key verification prompt resolution wired to `resolve_host_key_prompt`
+- [x] `commands.rs` IPC interface & `ssh_config.rs` connection/tunnel/group validation + unit tests
+- [x] Wired real `russh` (`0.65`, `ring` + `rsa` + `flate2`) async TCP connect, password + keyboard-interactive + private-key + SSH agent auth, `check_server_key` callback -> `SessionManager` host-key modal event, PTY allocation, and bidirectional terminal streaming in `src-tauri/src/ssh_engine.rs` & `commands.rs`
+- [ ] **Pending:** Compile & test live `russh` transport on host (`cargo check`, `cargo test`, `npx tauri dev`) and run integration tests against a local OpenSSH test server
 
 ### Phase 3: Terminal Experience
-- [x] `TerminalWorkspace.tsx` using `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search`, `@xterm/addon-web-links` with multi-tab, horizontal/vertical split panes, themes, and keyboard shortcuts (`Ctrl+Shift+T`, `Ctrl+Shift+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`)
-- [ ] **Pending:** Bind live Tauri events (`ssh://output/<sessionId>`, `ssh://status/<sessionId>`) and resize/reconnect flows to `ssh_engine.rs`
+- [x] `TerminalWorkspace.tsx` using `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search`, `@xterm/addon-web-links` with multi-tab, horizontal/vertical split panes, themes, initial PTY resize sync, and keyboard shortcuts (`Ctrl+Shift+T`, `Ctrl+Shift+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`)
+- [x] Frontend `ssh://output/<sessionId>` and `ssh://status/<sessionId>` event listeners wired without recreating XTerm instances on status updates
+- [x] Live `russh` PTY stream producer & early-output attach buffer attached in `ssh_engine.rs` (awaiting host verification)
 
 ### Phase 4: SFTP File Manager
-- [x] Dual-panel SFTP UI layout (`SftpView.tsx`) & `transfer_history` DB table scaffolded
-- [ ] **Pending:** Implement local filesystem IPC commands + `russh-sftp` remote browse, upload, download, rename, delete, mkdir, permissions, and cancellable transfer queue
+- [x] Dual-panel SFTP UI layout (`SftpView.tsx`) & `transfer_history` DB CRUD
+- [x] Local filesystem backend (`src-tauri/src/local_fs.rs`) + IPC commands (`get_local_home_dir`, `list_local_directory`, `create_local_directory`, `rename_local_entry`, `delete_local_entry`) wired to `SftpView.tsx` left pane
+- [ ] **Pending:** Wire `russh-sftp` remote browse, upload, download, rename, delete, mkdir, permissions, and cancellable transfer queue
 
 ### Phase 5: Advanced SSH (Keys & Tunnels)
-- [x] `SshKeysView.tsx` and `TunnelsView.tsx` UI + `ssh_keys` & `tunnels` DB tables scaffolded
-- [ ] **Pending:** Implement Ed25519/RSA key generation (`ssh-key` / `russh-keys`), key import/export, fingerprint calculation, and local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) port forwarding tasks
+- [x] `SshKeysView.tsx` and `TunnelsView.tsx` full CRUD UI + `ssh_keys` & `tunnels` DB CRUD & keyring/vault private key storage + SHA-256 public key fingerprint calculation
+- [ ] **Pending:** Implement in-app Ed25519/RSA keypair generation (`ssh-key` / `russh-keys`) and live local (`-L`), remote (`-R`), and dynamic SOCKS5 (`-D`) port forwarding listeners
 
 ### Phase 6: Server Management (Monitoring, Groups, Commands, Multi-Exec)
-- [x] `groups`, `tags`, `commands`, `snippets` tables + UI views (`CommandsView.tsx`, `HistoryView.tsx`) scaffolded
-- [ ] **Pending:** Implement read-only SSH system monitoring probe (`uname`, `/proc/meminfo`, `/proc/loadavg`, `df`, `ip -j`), command execution, and confirmed multi-server concurrent runner
+- [x] `groups`, `tags`, `commands`, `snippets` DB CRUD + full interactive UI views (`ConnectionsView.tsx` group filter & creation, `CommandsView.tsx` category filter & CRUD, `SnippetsView.tsx`, `HistoryView.tsx`)
+- [ ] **Pending:** Implement read-only SSH system monitoring probe (`uname`, `/proc/meminfo`, `/proc/loadavg`, `df`, `ip -j`), live command execution, and confirmed multi-server concurrent runner
 
 ### Phase 7: Security & Encrypted Backup
-- [x] AES-256-GCM + Argon2id encryption helpers in `src-tauri/src/secrets.rs`
-- [ ] **Pending:** Wire `.nexsshbackup` import/export IPC commands, master password lock screen, and full security audit
+- [x] AES-256-GCM + Argon2id encryption helpers and fallback encrypted local vault (`vault.enc`, mode `0600`) in `src-tauri/src/secrets.rs`
+- [x] `.nexsshbackup` encrypted export/import IPC commands (`export_encrypted_backup`, `import_encrypted_backup`) + `SettingsView.tsx` backup & known-hosts controls + `MasterPasswordModal.tsx` lock screen
+- [ ] **Pending:** Full security audit once live `russh` engine is attached
 
 ### Phase 8: Polish & Automated Testing
-- [ ] **Pending:** Vitest component/state tests, `cargo test` suite, `clippy` clean pass, error-handling review, and real UI screenshots added to `README.md`
+- [x] Expanded Vitest component tests (`src/App.test.tsx`) and Rust unit tests (`db.rs`, `secrets.rs`, `ssh_config.rs`, `local_fs.rs`, `ssh_engine.rs`)
+- [ ] **Pending:** Run `npm test`, `cargo test`, `clippy` clean pass on host, error-handling review, and add real UI screenshots to `README.md`
 
 ### Phase 9: Ubuntu Release Packaging
 - [x] `tauri.conf.json` configured for `deb` and `appimage`, plus `.github/workflows/ci.yml` & `release.yml`
-- [ ] **Pending:** Generate raster PNG/ICO icons (`./scripts/generate-icons.sh`), run `npx tauri build`, and test installing the `.deb` and `.AppImage` on Ubuntu
+- [x] One-line `curl` installer ([scripts/install.sh](./scripts/install.sh)) and local Ubuntu build+install script ([scripts/bootstrap-ubuntu.sh](./scripts/bootstrap-ubuntu.sh)) added, with `release.yml` injecting repo & `SHA256SUMS.txt`
+- [ ] **Pending:** Generate raster PNG/ICO icons (`./scripts/generate-icons.sh`), run `npx tauri build`, publish a tagged GitHub Release (`v*.*.*`), and test installing the `.deb` / `.AppImage` on Ubuntu
 
 ---
 
@@ -93,7 +99,7 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 ├── package.json / vite.config.ts / tsconfig.json / tailwind.config.js
 ├── assets/branding/                     # Original SVG logo, icon, banner, splash
 ├── docs/ARCHITECTURE.md                 # Technical architecture & schema design
-├── scripts/generate-icons.sh            # Generates Tauri PNG/ICO/ICNS icon set from SVG
+├── scripts/{generate-icons.sh,install.sh,bootstrap-ubuntu.sh}
 ├── .github/workflows/{ci,release}.yml   # Automated PR checks & DEB/AppImage release builds
 ├── src/                                 # React + TypeScript + xterm.js frontend
 │   ├── types/nexssh.ts
@@ -103,13 +109,13 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 │       ├── dashboard/DashboardView.tsx
 │       ├── connections/{ConnectionsView,ConnectionModal}.tsx
 │       ├── terminal/TerminalWorkspace.tsx
-│       ├── security/HostKeyModal.tsx
-│       └── views/{SftpView,SshKeysView,TunnelsView,CommandsView,HistoryView,SettingsView}.tsx
+│       ├── security/{HostKeyModal,MasterPasswordModal}.tsx
+│       └── views/{SftpView,SshKeysView,TunnelsView,CommandsView,SnippetsView,HistoryView,SettingsView}.tsx
 └── src-tauri/                           # Rust + Tauri 2 backend
     ├── Cargo.toml / tauri.conf.json / build.rs
     ├── capabilities/default.json
     ├── migrations/001_initial.sql
-    └── src/{main,lib,error,db,secrets,ssh_config,commands}.rs
+    └── src/{main,lib,error,db,secrets,ssh_config,ssh_engine,local_fs,commands}.rs
 ```
 
 ---

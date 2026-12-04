@@ -4,11 +4,21 @@ import type {
   CommandItem,
   ConnectionProfile,
   DashboardStats,
+  KnownHostRecord,
+  LocalDirectoryListing,
+  LocalFileEntry,
   ServerGroup,
   SessionHistoryRecord,
+  SnippetItem,
   SshKeyRecord,
+  TransferRecord,
   TunnelProfile,
+  UpsertCommandPayload,
   UpsertConnectionPayload,
+  UpsertSnippetPayload,
+  UpsertSshKeyPayload,
+  UpsertTunnelPayload,
+  VaultStatus,
 } from "@/types/nexssh";
 
 export function isTauriRuntime(): boolean {
@@ -37,16 +47,60 @@ export const api = {
   listGroups: () => safeInvoke<ServerGroup[]>("list_groups"),
   createGroup: (name: string, parentId: string | null, color: string) =>
     safeInvoke<ServerGroup>("create_group", { name, parentId, color }),
+  updateGroup: (id: string, name: string, parentId: string | null, color: string) =>
+    safeInvoke<ServerGroup>("update_group", { id, name, parentId, color }),
+  deleteGroup: (id: string) => safeInvoke<void>("delete_group", { id }),
 
   listSshKeys: () => safeInvoke<SshKeyRecord[]>("list_ssh_keys"),
+  saveSshKey: (payload: UpsertSshKeyPayload) =>
+    safeInvoke<SshKeyRecord>("save_ssh_key", { payload }),
+  deleteSshKey: (id: string) => safeInvoke<void>("delete_ssh_key", { id }),
+
   listTunnels: () => safeInvoke<TunnelProfile[]>("list_tunnels"),
+  saveTunnel: (payload: UpsertTunnelPayload) =>
+    safeInvoke<TunnelProfile>("save_tunnel", { payload }),
+  deleteTunnel: (id: string) => safeInvoke<void>("delete_tunnel", { id }),
+
   listCommands: () => safeInvoke<CommandItem[]>("list_commands"),
+  saveCommand: (payload: UpsertCommandPayload) =>
+    safeInvoke<CommandItem>("save_command", { payload }),
+  toggleCommandFavorite: (id: string) =>
+    safeInvoke<CommandItem>("toggle_command_favorite", { id }),
+  deleteCommand: (id: string) => safeInvoke<void>("delete_command", { id }),
+
+  listSnippets: () => safeInvoke<SnippetItem[]>("list_snippets"),
+  saveSnippet: (payload: UpsertSnippetPayload) =>
+    safeInvoke<SnippetItem>("save_snippet", { payload }),
+  deleteSnippet: (id: string) => safeInvoke<void>("delete_snippet", { id }),
+
+  listKnownHosts: () => safeInvoke<KnownHostRecord[]>("list_known_hosts"),
+  deleteKnownHost: (id: string) => safeInvoke<void>("delete_known_host", { id }),
+
   listHistory: () => safeInvoke<SessionHistoryRecord[]>("list_history"),
   clearHistory: () => safeInvoke<void>("clear_history"),
+
+  listTransfers: () => safeInvoke<TransferRecord[]>("list_transfers"),
+  getLocalHomeDir: () => safeInvoke<string>("get_local_home_dir"),
+  listLocalDirectory: (path: string, includeHidden: boolean) =>
+    safeInvoke<LocalDirectoryListing>("list_local_directory", { path, includeHidden }),
+  createLocalDirectory: (parentPath: string, folderName: string) =>
+    safeInvoke<LocalFileEntry>("create_local_directory", { parentPath, folderName }),
+  renameLocalEntry: (oldPath: string, newName: string) =>
+    safeInvoke<string>("rename_local_entry", { oldPath, newName }),
+  deleteLocalEntry: (path: string) => safeInvoke<void>("delete_local_entry", { path }),
 
   getSettings: () => safeInvoke<AppSettings>("get_settings"),
   updateSettings: (settings: AppSettings) =>
     safeInvoke<AppSettings>("update_settings", { settings }),
+
+  getVaultStatus: () => safeInvoke<VaultStatus>("get_vault_status"),
+  unlockVault: (masterPassword: string) =>
+    safeInvoke<VaultStatus>("unlock_vault", { masterPassword }),
+  lockVault: () => safeInvoke<VaultStatus>("lock_vault_cmd"),
+  exportEncryptedBackup: (filePath: string, backupPassword: string) =>
+    safeInvoke<number>("export_encrypted_backup", { filePath, backupPassword }),
+  importEncryptedBackup: (filePath: string, backupPassword: string) =>
+    safeInvoke<number>("import_encrypted_backup", { filePath, backupPassword }),
 
   testSshConnection: (id: string) =>
     safeInvoke<{ reachable: boolean; latencyMs: number; message: string }>("test_ssh_connection", {

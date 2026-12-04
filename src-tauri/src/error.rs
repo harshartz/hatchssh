@@ -25,6 +25,9 @@ pub enum AppError {
 
     #[error("SSH operation error: {0}")]
     Ssh(String),
+
+    #[error("Filesystem error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 impl Serialize for AppError {

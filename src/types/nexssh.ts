@@ -98,6 +98,18 @@ export interface SshKeyRecord {
   createdAt: string;
 }
 
+export interface UpsertSshKeyPayload {
+  id?: string;
+  name: string;
+  algorithm: "ed25519" | "rsa";
+  fingerprint: string;
+  publicKey: string;
+  privateKeyPem?: string;
+  passphrase?: string;
+  description: string;
+  hasPassphrase: boolean;
+}
+
 export interface TunnelProfile {
   id: string;
   connectionId: string;
@@ -110,14 +122,100 @@ export interface TunnelProfile {
   isActive: boolean;
 }
 
+export interface UpsertTunnelPayload {
+  id?: string;
+  connectionId: string;
+  name: string;
+  forwardingType: "local" | "remote" | "dynamic";
+  localHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+}
+
 export interface CommandItem {
   id: string;
   name: string;
-  category: "SYSTEM" | "NETWORK" | "DOCKER" | "SERVICES" | "CUSTOM";
+  category: string;
   command: string;
   description: string;
   isMutating: boolean;
   isFavorite: boolean;
+}
+
+export interface UpsertCommandPayload {
+  id?: string;
+  name: string;
+  category: string;
+  command: string;
+  description: string;
+  isMutating: boolean;
+  isFavorite: boolean;
+}
+
+export interface SnippetItem {
+  id: string;
+  title: string;
+  content: string;
+  category: string;
+  createdAt: string;
+}
+
+export interface UpsertSnippetPayload {
+  id?: string;
+  title: string;
+  content: string;
+  category: string;
+}
+
+export interface KnownHostRecord {
+  id: string;
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  publicKeyB64: string;
+  trustedAt: string;
+}
+
+export interface TransferRecord {
+  id: string;
+  connectionId: string | null;
+  direction: "upload" | "download";
+  localPath: string;
+  remotePath: string;
+  bytesTransferred: number;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface LocalFileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number;
+  modifiedAt: string | null;
+  permissions: string;
+}
+
+export interface LocalDirectoryListing {
+  currentPath: string;
+  parentPath: string | null;
+  entries: LocalFileEntry[];
+}
+
+export interface VaultStatus {
+  initialized: boolean;
+  unlocked: boolean;
+  secretCount: number;
+}
+
+export interface SessionStatusEvent {
+  sessionId: string;
+  status: SessionStatus;
+  errorMessage?: string;
 }
 
 export interface SessionHistoryRecord {
