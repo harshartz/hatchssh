@@ -4,7 +4,7 @@
 
 - **Project Path:** `/home/vcl-harsh/nexssh`
 - **Target OS:** Ubuntu Linux (`.deb` and `.AppImage`)
-- **Last Updated:** 2026-12-02
+- **Last Updated:** 2026-12-04
 
 ---
 
@@ -46,7 +46,7 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 - [x] Tauri 2 + Rust project scaffolded (`src-tauri/Cargo.toml`, `tauri.conf.json`, `capabilities/default.json`)
 - [x] SQLite 12-table migration (`001_initial.sql`) & `db.rs` CRUD module written
 - [x] Keyring + AES-256-GCM / Argon2id secret & backup module (`secrets.rs`) written
-- [ ] **Pending:** Install host `apt` prerequisites, run `npm install`, `npm run build`, `cargo check`, `cargo test`, and `npx tauri dev` to verify Phase 1 compiles and launches cleanly
+- [x] Verified on host (2026-12-04): `npm run typecheck`, `npm run build`, `vitest` (5/5), `cargo check`, `cargo test` (11/11), `cargo clippy --all-targets` (0 warnings), and `npx tauri dev` launches and stays up
 
 ### Phase 2: Real SSH Core (`russh`)
 - [x] `known_hosts` DB table + full CRUD (`list_known_hosts`, `get_known_host`, `upsert_known_host`, `delete_known_host`), host-key prompt types, and `HostKeyModal.tsx` UI
@@ -59,6 +59,17 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 - [x] `TerminalWorkspace.tsx` using `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search`, `@xterm/addon-web-links` with multi-tab, horizontal/vertical split panes, themes, initial PTY resize sync, and keyboard shortcuts (`Ctrl+Shift+T`, `Ctrl+Shift+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`)
 - [x] Frontend `ssh://output/<sessionId>` and `ssh://status/<sessionId>` event listeners wired without recreating XTerm instances on status updates
 - [x] Live `russh` PTY stream producer & early-output attach buffer attached in `ssh_engine.rs` (awaiting host verification)
+
+### UI Redesign (2026-12-04)
+- [x] Light mode fixed: palette moved to CSS variables (`src/index.css`, `.light` / `.dark` on `<html>`), persisted to settings + localStorage; xterm swaps to a light theme in place
+- [x] Minimal layout: session sidebar with search + favorites (`Sidebar.tsx`), tab header with theme/fullscreen/split (`Header.tsx`), home screen with inline Quick Connect (`HomeView.tsx`)
+- [x] Quick Connect (`QuickConnectForm.tsx`, accepts `user@host:port`) backed by new `open_quick_session` IPC command (no profile saved; credentials in memory only); "Save this session" toggle = Save & Connect via keyring
+- [x] Full screen: F11 / header button → Tauri `setFullscreen` + hidden sidebar (`core:window:allow-set-fullscreen` capability)
+- [x] Terminal panes stay mounted across tab/view switches (scrollback no longer lost)
+- [x] Split panes (up to 4, MobaXterm-style): layouts 1 / 2 side-by-side / 2 stacked / 3 / 2x2 via header picker; each pane is an independent SSH session; empty panes offer Quick Connect, hidden open sessions, or saved sessions; model + tests in `src/lib/paneLayout.ts`
+- [x] Duplicate session: tab hover button, pane header button, or Ctrl+Shift+D (opens a new independent connection with the same settings; quick-connect tabs reuse in-memory credentials)
+- [x] Shortcuts: Ctrl+Alt+Arrow moves pane focus, Ctrl+Tab cycles sessions into the focused pane, Ctrl+Shift+W closes
+- [ ] `DashboardView.tsx` and `ConnectionsView.tsx` are no longer routed (group management UI lives only in the connection modal now); delete or re-home them
 
 ### Phase 4: SFTP File Manager
 - [x] Dual-panel SFTP UI layout (`SftpView.tsx`) & `transfer_history` DB CRUD
@@ -80,9 +91,16 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 
 ### Phase 8: Polish & Automated Testing
 - [x] Expanded Vitest component tests (`src/App.test.tsx`) and Rust unit tests (`db.rs`, `secrets.rs`, `ssh_config.rs`, `local_fs.rs`, `ssh_engine.rs`)
-- [ ] **Pending:** Run `npm test`, `cargo test`, `clippy` clean pass on host, error-handling review, and add real UI screenshots to `README.md`
+- [x] `npm test`, `cargo test`, `clippy` clean pass on host (2026-12-04)
+- [ ] **Pending:** Error-handling review, and add real UI screenshots to `README.md`
 
-### Phase 9: Ubuntu Release Packaging
+### Phase 9: Release Packaging & Distribution
+- [x] (2026-12-04) Cross-platform release pipeline: `release.yml` builds linux x86_64/aarch64 (deb, rpm, AppImage on ubuntu-22.04), macOS universal `.app`, Windows x64 NSIS; publishes stable asset names (`nexssh-<os>-<arch>.<ext>`), rendered `install.sh` / `install.ps1`, `SHA256SUMS.txt`
+- [x] `scripts/install.sh` (Linux/macOS: apt/dnf/yum/zypper/AppImage/.app, checksum verify, receipt, `--version`, `--force`, `--uninstall`) and `scripts/install.ps1` (Windows, per-user, PATH); AppImage path tested end-to-end locally
+- [x] CLI in `src-tauri/src/cli.rs`: `nexssh --version`, `check-update`, `update` (repo baked in via `NEXSSH_REPO` at build time); version shown in Settings
+- [x] `scripts/release.sh X.Y.Z` bumps package.json (source of truth; tauri.conf.json reads it) + Cargo.toml and tags; workflow rejects tag/version mismatches
+- [x] keyring now enables apple-native + windows-native backends; CI adds macOS/Windows compile+test and shellcheck
+- [ ] Create GitHub repo, push, tag first release; macOS code signing/notarization and Windows Authenticode are not set up (see below)
 - [x] `tauri.conf.json` configured for `deb` and `appimage`, plus `.github/workflows/ci.yml` & `release.yml`
 - [x] One-line `curl` installer ([scripts/install.sh](./scripts/install.sh)) and local Ubuntu build+install script ([scripts/bootstrap-ubuntu.sh](./scripts/bootstrap-ubuntu.sh)) added, with `release.yml` injecting repo & `SHA256SUMS.txt`
 - [ ] **Pending:** Generate raster PNG/ICO icons (`./scripts/generate-icons.sh`), run `npx tauri build`, publish a tagged GitHub Release (`v*.*.*`), and test installing the `.deb` / `.AppImage` on Ubuntu
@@ -120,7 +138,18 @@ sudo apt update && sudo apt install -y build-essential curl wget file patchelf p
 
 ---
 
-## 5. Immediate Next Commands (Resume Here on Host)
+## 5. Known Environment Gotcha: VS Code Snap
+
+If you launch from a terminal inside **VS Code installed as a snap**, the app aborts at startup with
+`GLib-GIO-ERROR: Settings schema 'org.gnome.settings-daemon.plugins.xsettings' does not contain a key named 'antialiasing'`
+(or `symbol lookup error ... /snap/core20/...libpthread.so.0`). The cause is the snap leaking `GTK_PATH`, `GSETTINGS_SCHEMA_DIR`, `GIO_MODULE_DIR`, `LOCPATH`, `XDG_DATA_DIRS` etc. into child processes. It is **not** a NEXSSH bug. Fix: run from a normal GNOME Terminal, or restore the originals first:
+
+```bash
+for v in $(env | grep -o '^[A-Z_]*_VSCODE_SNAP_ORIG'); do b=${v%_VSCODE_SNAP_ORIG}; o=${!v}; if [ -z "$o" ]; then unset "$b"; else export "$b=$o"; fi; done; unset GTK_MODULES
+npx tauri dev
+```
+
+## 6. Immediate Next Commands (Resume Here on Host)
 
 ```bash
 # 1. Install missing Ubuntu system packages (single-line, no broken line continuations)

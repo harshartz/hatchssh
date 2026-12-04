@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Edit2, Network, Plus, Trash2, X } from "lucide-react";
 import type { ConnectionProfile, TunnelProfile, UpsertTunnelPayload } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface TunnelsViewProps {
   tunnels: TunnelProfile[];
@@ -154,8 +155,8 @@ export function TunnelsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.confirm(`Delete tunnel "${t.name}"?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog({ title: "Delete tunnel?", message: `"${t.name}" will be permanently removed.`, confirmLabel: "Delete", danger: true })) {
                       void onDeleteTunnel(t.id);
                     }
                   }}

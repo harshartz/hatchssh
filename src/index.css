@@ -2,12 +2,48 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Palette channels (space-separated RGB) so Tailwind opacity modifiers work. */
+:root,
+.dark {
+  color-scheme: dark;
+  --nex-bg: 11 16 32;
+  --nex-sidebar: 16 24 43;
+  --nex-card: 21 31 53;
+  --nex-border: 30 41 59;
+  --nex-primary: 88 101 242;
+  --nex-secondary: 124 58 237;
+  --nex-accent: 0 194 255;
+  --nex-success: 34 197 94;
+  --nex-warning: 245 158 11;
+  --nex-error: 239 68 68;
+  --nex-text: 248 250 252;
+  --nex-muted: 148 163 184;
+  --nex-scroll: 51 65 85;
+}
+
+.light {
+  color-scheme: light;
+  --nex-bg: 255 255 255;
+  --nex-sidebar: 246 247 249;
+  --nex-card: 255 255 255;
+  --nex-border: 226 230 236;
+  --nex-primary: 79 91 213;
+  --nex-secondary: 124 58 237;
+  --nex-accent: 8 145 178;
+  --nex-success: 22 163 74;
+  --nex-warning: 217 119 6;
+  --nex-error: 220 38 38;
+  --nex-text: 15 23 42;
+  --nex-muted: 100 116 139;
+  --nex-scroll: 203 213 225;
+}
+
 @layer base {
   * {
     @apply border-nex-border;
   }
   body {
-    @apply bg-nex-bg text-nex-text font-sans overflow-hidden;
+    @apply bg-nex-bg text-nex-text font-sans overflow-hidden antialiased;
   }
 }
 
@@ -16,12 +52,9 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b1020;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: rgb(var(--nex-scroll));
   border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #334155;
 }

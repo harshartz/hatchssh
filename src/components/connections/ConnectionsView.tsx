@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { ConnectionProfile, ServerGroup } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface ConnectionsViewProps {
   title: string;
@@ -181,8 +182,8 @@ export function ConnectionsView({
                 {onDeleteGroup && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm(`Delete group "${grp.name}"? Connections become ungrouped.`)) {
+                    onClick={async () => {
+                      if (await confirmDialog({ title: "Delete group?", message: `"${grp.name}" will be deleted. Its sessions are kept but become ungrouped.`, confirmLabel: "Delete group", danger: true })) {
                         if (selectedGroupId === grp.id) setSelectedGroupId("ALL");
                         void onDeleteGroup(grp.id);
                       }

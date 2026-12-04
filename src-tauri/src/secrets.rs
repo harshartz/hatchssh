@@ -289,9 +289,9 @@ pub fn decrypt_bytes(envelope: &EncryptedEnvelope, password: &str) -> AppResult<
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| AppError::Crypto(format!("Cipher init failed: {e}")))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
-    cipher
-        .decrypt(nonce, ciphertext.as_ref())
-        .map_err(|_| AppError::Crypto("Decryption failed: invalid password or corrupted data".into()))
+    cipher.decrypt(nonce, ciphertext.as_ref()).map_err(|_| {
+        AppError::Crypto("Decryption failed: invalid password or corrupted data".into())
+    })
 }
 
 #[cfg(test)]
@@ -323,7 +323,10 @@ mod tests {
         assert!(status.unlocked);
 
         vault.store_secret("ref-1", "s3cr3t-pw").unwrap();
-        assert_eq!(vault.get_secret("ref-1").unwrap().as_deref(), Some("s3cr3t-pw"));
+        assert_eq!(
+            vault.get_secret("ref-1").unwrap().as_deref(),
+            Some("s3cr3t-pw")
+        );
 
         let locked = vault.lock();
         assert!(!locked.unlocked);
@@ -332,7 +335,10 @@ mod tests {
         assert!(vault.unlock_or_init("wrong-master-pass").is_err());
         let re_unlocked = vault.unlock_or_init("master-pass-123").unwrap();
         assert!(re_unlocked.unlocked);
-        assert_eq!(vault.get_secret("ref-1").unwrap().as_deref(), Some("s3cr3t-pw"));
+        assert_eq!(
+            vault.get_secret("ref-1").unwrap().as_deref(),
+            Some("s3cr3t-pw")
+        );
 
         let db = Database::open_in_memory().unwrap();
         let data = db.export_backup_data().unwrap();
@@ -342,7 +348,10 @@ mod tests {
         let bundle_bytes = encrypt_backup_bundle(data, secrets, "backup-pw-456").unwrap();
         assert!(decrypt_backup_bundle(&bundle_bytes, "wrong-pw").is_err());
         let restored = decrypt_backup_bundle(&bundle_bytes, "backup-pw-456").unwrap();
-        assert_eq!(restored.secrets.get("ref-1").map(String::as_str), Some("s3cr3t-pw"));
+        assert_eq!(
+            restored.secrets.get("ref-1").map(String::as_str),
+            Some("s3cr3t-pw")
+        );
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }

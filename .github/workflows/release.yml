@@ -1,26 +1,76 @@
 name: Release
 
+# Push a tag like v0.2.0 (see scripts/release.sh) to build every platform and publish
+# one GitHub Release containing stable-named assets, install scripts and SHA256SUMS.txt.
 on:
   push:
-    tags:
-      - "v*.*.*"
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v0.2.0"
+        required: true
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  release-ubuntu:
-    runs-on: ubuntu-24.04
+  verify-version:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag must match package.json and Cargo.toml
+        run: |
+          want="${TAG#v}"
+          pkg=$(node -p "require('./package.json').version")
+          cargo=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$want package.json=$pkg Cargo.toml=$cargo"
+          [ "$want" = "$pkg" ] && [ "$want" = "$cargo" ] || {
+            echo "::error::Version mismatch. Run scripts/release.sh $want and push the resulting tag."; exit 1; }
 
-      - name: Install Ubuntu Tauri prerequisites
+  build:
+    needs: verify-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 keeps glibc low so .deb/.rpm/AppImage run on older distros too.
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            args: --bundles deb,rpm,appimage
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            args: --bundles deb,rpm,appimage
+          - name: macos-universal
+            os: macos-latest
+            args: --target universal-apple-darwin --bundles app
+          - name: windows-x64
+            os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    env:
+      NEXSSH_REPO: ${{ github.repository }}   # baked into `nexssh check-update` / `nexssh update`
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Record commit for `nexssh --version`
+        shell: bash
+        run: echo "NEXSSH_GIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential patchelf pkg-config librsvg2-bin file \
+          sudo apt-get install -y build-essential patchelf pkg-config file \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libssl-dev libsqlite3-dev libsecret-1-dev libxdo-dev libfuse2
+            librsvg2-dev libssl-dev libsecret-1-dev libxdo-dev libfuse2
 
       - uses: actions/setup-node@v4
         with:
@@ -28,30 +78,84 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.name }}
 
-      - name: Install dependencies & generate icons
+      - run: npm ci
+
+      - name: Build
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Collect assets with stable names
+        shell: bash
         run: |
-          npm ci
-          ./scripts/generate-icons.sh
+          mkdir -p out
+          B=src-tauri/target/release/bundle
+          case "${{ matrix.name }}" in
+            linux-*)
+              arch="${{ matrix.name }}"; arch="${arch#linux-}"
+              cp $B/deb/*.deb             "out/nexssh-linux-$arch.deb"
+              cp $B/rpm/*.rpm             "out/nexssh-linux-$arch.rpm"
+              cp $B/appimage/*.AppImage   "out/nexssh-linux-$arch.AppImage" ;;
+            macos-universal)
+              tar -czf out/nexssh-macos-universal.app.tar.gz \
+                -C src-tauri/target/universal-apple-darwin/release/bundle/macos NEXSSH.app ;;
+            windows-x64)
+              cp $B/nsis/*-setup.exe      out/nexssh-windows-x64-setup.exe ;;
+          esac
+          ls -la out
 
-      - name: Build Tauri DEB and AppImage
-        run: npx tauri build --bundles deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
 
-      - name: Collect artifacts, configure install.sh & generate SHA256SUMS
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Render install scripts and checksums
         run: |
-          mkdir -p release-artifacts
-          cp src-tauri/target/release/bundle/deb/*.deb release-artifacts/
-          cp src-tauri/target/release/bundle/appimage/*.AppImage release-artifacts/
-          sed "s|__GITHUB_REPO__|${{ github.repository }}|g" scripts/install.sh > release-artifacts/install.sh
-          chmod +x release-artifacts/install.sh
-          cd release-artifacts && sha256sum *.deb *.AppImage > SHA256SUMS.txt
+          for f in install.sh install.ps1; do
+            sed "s|__GITHUB_REPO__|${{ github.repository }}|g" "scripts/$f" > "release/$f"
+          done
+          chmod +x release/install.sh
+          cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.TAG }}
+          name: NEXSSH ${{ env.TAG }}
+          prerelease: ${{ contains(env.TAG, '-') }}
           generate_release_notes: true
-          files: release-artifacts/*
+          files: release/*
+          body: |
+            ## Install
+
+            **Linux / macOS**
+            ```bash
+            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | bash
+            ```
+
+            **Windows (PowerShell)**
+            ```powershell
+            irm https://github.com/${{ github.repository }}/releases/latest/download/install.ps1 | iex
+            ```
+
+            Then run `nexssh --version`. Update later with `nexssh update`.

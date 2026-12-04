@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, KeyRound, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import type { SshKeyRecord, UpsertSshKeyPayload } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface SshKeysViewProps {
   keys: SshKeyRecord[];
@@ -164,8 +165,8 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.confirm(`Delete managed SSH key "${k.name}"?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog({ title: "Delete SSH key?", message: `"${k.name}" and its private key will be removed from the vault. Sessions using it will no longer authenticate.`, confirmLabel: "Delete key", danger: true })) {
                       void onDeleteKey(k.id);
                     }
                   }}

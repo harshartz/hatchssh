@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Edit2, FileCode2, Plus, Trash2, X } from "lucide-react";
 import type { SnippetItem, UpsertSnippetPayload } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface SnippetsViewProps {
   snippets: SnippetItem[];
@@ -126,8 +127,8 @@ export function SnippetsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.confirm(`Delete snippet "${snip.title}"?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog({ title: "Delete snippet?", message: `"${snip.title}" will be permanently removed.`, confirmLabel: "Delete", danger: true })) {
                       void onDeleteSnippet(snip.id);
                     }
                   }}

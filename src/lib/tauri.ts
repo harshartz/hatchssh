@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CommandItem,
   ConnectionProfile,
+  QuickConnectPayload,
   DashboardStats,
   KnownHostRecord,
   LocalDirectoryListing,
@@ -108,6 +109,8 @@ export const api = {
     }),
   openSshSession: (connectionId: string) =>
     safeInvoke<{ sessionId: string }>("open_ssh_session", { connectionId }),
+  openQuickSession: (payload: QuickConnectPayload) =>
+    safeInvoke<{ sessionId: string }>("open_quick_session", { payload }),
   sendTerminalInput: (sessionId: string, data: string) =>
     safeInvoke<void>("send_terminal_input", { sessionId, data }),
   resizeTerminal: (sessionId: string, cols: number, rows: number) =>

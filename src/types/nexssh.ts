@@ -1,4 +1,5 @@
 export type NavSection =
+  | "home"
   | "dashboard"
   | "connections"
   | "favorites"
@@ -65,6 +66,15 @@ export interface UpsertConnectionPayload {
   keepAliveIntervalSecs: number;
   sshOptions: string;
   notes: string;
+}
+
+export interface QuickConnectPayload {
+  host: string;
+  port: number;
+  username: string;
+  authMethod: AuthMethod;
+  passwordOrPassphrase?: string;
+  identityFile?: string | null;
 }
 
 export interface TerminalTab {

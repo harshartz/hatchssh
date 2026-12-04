@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { CommandItem, UpsertCommandPayload } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface CommandsViewProps {
   commands: CommandItem[];
@@ -200,8 +201,8 @@ export function CommandsView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm(`Delete command "${cmd.name}"?`)) {
+                    onClick={async () => {
+                      if (await confirmDialog({ title: "Delete command?", message: `"${cmd.name}" will be removed from your library.`, confirmLabel: "Delete", danger: true })) {
                         void onDeleteCommand(cmd.id);
                       }
                     }}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { getVersion } from "@tauri-apps/api/app";
 import {
   Download,
   KeyRound,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { isTauriRuntime } from "@/lib/tauri";
 import type { AppSettings, KnownHostRecord, VaultStatus } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -120,11 +122,23 @@ export function SettingsView({
     }
   };
 
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (isTauriRuntime()) void getVersion().then(setAppVersion).catch(() => undefined);
+  }, []);
+
   return (
     <div className="h-full overflow-y-auto p-6 space-y-6 max-w-4xl">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-bold text-nex-text">Application Settings</h1>
+          <h1 className="flex items-baseline gap-2 text-xl font-bold text-nex-text">
+            Application Settings
+            {appVersion && (
+              <span className="rounded-md bg-nex-sidebar px-1.5 py-0.5 font-mono text-[11px] font-medium text-nex-muted ring-1 ring-nex-border">
+                v{appVersion}
+              </span>
+            )}
+          </h1>
           <p className="text-xs text-nex-muted">
             Configure terminal rendering, SSH defaults, encrypted local vault, backups, and known hosts.
           </p>
@@ -356,8 +370,8 @@ export function SettingsView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.confirm(`Remove trusted host key for ${kh.host}:${kh.port}?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog({ title: "Remove trusted host key?", message: `You will be asked to verify ${kh.host}:${kh.port} again on the next connection.`, confirmLabel: "Remove", danger: true })) {
                       void onDeleteKnownHost(kh.id);
                     }
                   }}

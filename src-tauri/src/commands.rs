@@ -544,7 +544,11 @@ pub async fn test_ssh_connection(
     let latency_ms = start.elapsed().as_millis();
     let (reachable, status, message) = match res {
         Ok(Ok(_stream)) => (true, "online", format!("TCP endpoint {addr} is reachable")),
-        Ok(Err(e)) => (false, "offline", format!("Connection to {addr} failed: {e}")),
+        Ok(Err(e)) => (
+            false,
+            "offline",
+            format!("Connection to {addr} failed: {e}"),
+        ),
         Err(_) => (
             false,
             "offline",
@@ -561,6 +565,46 @@ pub async fn test_ssh_connection(
         latency_ms,
         message,
     })
+}
+
+/// Load a private key from an explicit identity file, or fall back to the
+/// standard `~/.ssh` default keys.
+fn load_key_from_disk(
+    identity_file: Option<&str>,
+    passphrase: Option<&str>,
+) -> AppResult<AuthCredentials> {
+    if let Some(identity_file) = identity_file.map(str::trim).filter(|s| !s.is_empty()) {
+        let resolved = expand_tilde(identity_file);
+        let key = russh::keys::load_secret_key(&resolved, passphrase).map_err(|e| {
+            AppError::Ssh(format!(
+                "Failed to load identity file '{}': {e}",
+                resolved.display()
+            ))
+        })?;
+        return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
+    }
+
+    for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"] {
+        let resolved = expand_tilde(candidate);
+        if !resolved.exists() {
+            continue;
+        }
+        match russh::keys::load_secret_key(&resolved, passphrase) {
+            Ok(key) => return Ok(AuthCredentials::PrivateKey(Arc::new(key))),
+            Err(russh::keys::Error::KeyIsEncrypted) => {
+                return Err(AppError::Ssh(format!(
+                    "Default SSH key '{}' is encrypted. Enter its passphrase.",
+                    resolved.display()
+                )));
+            }
+            Err(_) => continue,
+        }
+    }
+
+    Err(AppError::Ssh(
+        "No SSH key or identity file configured, and no usable default key (~/.ssh/id_ed25519, id_ecdsa, id_rsa) was found."
+            .into(),
+    ))
 }
 
 fn resolve_connection_credentials(
@@ -608,55 +652,17 @@ fn resolve_connection_credentials(
                         &format!("{}:passphrase", key_with_ref.private_key_ref),
                     )?,
                 };
-                let key = russh::keys::decode_secret_key(&pem, passphrase.as_deref()).map_err(
-                    |e| {
+                let key =
+                    russh::keys::decode_secret_key(&pem, passphrase.as_deref()).map_err(|e| {
                         AppError::Ssh(format!(
                             "Failed to decode SSH key '{}': {e}",
                             key_with_ref.record.name
-                        ))
-                    },
-                )?;
-                return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
-            }
-
-            if let Some(identity_file) = profile
-                .identity_file
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let resolved = expand_tilde(identity_file);
-                let key = russh::keys::load_secret_key(&resolved, conn_passphrase.as_deref())
-                    .map_err(|e| {
-                        AppError::Ssh(format!(
-                            "Failed to load identity file '{}': {e}",
-                            resolved.display()
                         ))
                     })?;
                 return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
             }
 
-            for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"] {
-                let resolved = expand_tilde(candidate);
-                if !resolved.exists() {
-                    continue;
-                }
-                match russh::keys::load_secret_key(&resolved, conn_passphrase.as_deref()) {
-                    Ok(key) => return Ok(AuthCredentials::PrivateKey(Arc::new(key))),
-                    Err(russh::keys::Error::KeyIsEncrypted) => {
-                        return Err(AppError::Ssh(format!(
-                            "Default SSH key '{}' is encrypted. Edit the connection profile and enter its passphrase.",
-                            resolved.display()
-                        )));
-                    }
-                    Err(_) => continue,
-                }
-            }
-
-            Err(AppError::Ssh(
-                "No SSH key or identity file configured, and no usable default key (~/.ssh/id_ed25519, id_ecdsa, id_rsa) was found."
-                    .into(),
-            ))
+            load_key_from_disk(profile.identity_file.as_deref(), conn_passphrase.as_deref())
         }
         "agent" => Ok(AuthCredentials::Agent),
         other => Err(AppError::Validation(format!(
@@ -676,6 +682,87 @@ pub async fn open_ssh_session(
         db.get_connection(&connection_id)?
     };
     let credentials = resolve_connection_credentials(&state, &profile)?;
+    let session_id = spawn_ssh_session(
+        app,
+        Arc::clone(&state.db),
+        Arc::clone(&state.ssh),
+        profile,
+        credentials,
+    )
+    .await?;
+    Ok(OpenSessionResponse { session_id })
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickConnectPayload {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: String,
+    pub password_or_passphrase: Option<String>,
+    pub identity_file: Option<String>,
+}
+
+/// Open a one-off SSH session without persisting a connection profile.
+/// Credentials live only in memory for the lifetime of the handshake.
+#[tauri::command]
+pub async fn open_quick_session(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: QuickConnectPayload,
+) -> AppResult<OpenSessionResponse> {
+    let host = payload.host.trim().to_string();
+    let username = payload.username.trim().to_string();
+    crate::ssh_config::validate_connection_input(
+        &host,
+        &host,
+        payload.port,
+        &username,
+        &payload.auth_method,
+    )?;
+    let secret = payload.password_or_passphrase.filter(|s| !s.is_empty());
+
+    let credentials = match payload.auth_method.as_str() {
+        "password" => AuthCredentials::Password(secret.ok_or_else(|| {
+            AppError::Validation("Password is required for password authentication".into())
+        })?),
+        "private_key" => load_key_from_disk(payload.identity_file.as_deref(), secret.as_deref())?,
+        _ => AuthCredentials::Agent,
+    };
+
+    let (timeout_secs, keep_alive_secs) = {
+        let db = lock_db(&state)?;
+        let settings = db.get_settings()?;
+        (
+            settings.default_timeout_secs,
+            settings.default_keep_alive_secs,
+        )
+    };
+    let now = chrono::Utc::now().to_rfc3339();
+    let profile = ConnectionProfile {
+        id: String::new(),
+        name: format!("{username}@{host}"),
+        host,
+        port: payload.port,
+        username,
+        auth_method: payload.auth_method,
+        secret_ref: None,
+        ssh_key_id: None,
+        identity_file: payload.identity_file,
+        group_id: None,
+        tags: Vec::new(),
+        is_favorite: false,
+        connect_timeout_secs: timeout_secs,
+        keep_alive_interval_secs: keep_alive_secs,
+        ssh_options: String::new(),
+        notes: String::new(),
+        last_status: "unknown".into(),
+        last_connected_at: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
     let session_id = spawn_ssh_session(
         app,
         Arc::clone(&state.db),

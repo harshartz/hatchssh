@@ -462,7 +462,7 @@ pub async fn spawn_ssh_session(
             .map_err(|_| AppError::Validation("DB lock poisoned".into()))?;
         db_guard.create_session_record(
             &session_id,
-            Some(&profile.id),
+            Some(profile.id.as_str()).filter(|id| !id.is_empty()),
             &profile.name,
             &profile.host,
             &profile.username,
@@ -506,14 +506,8 @@ pub async fn spawn_ssh_session(
                 if let Ok(db_guard) = db.lock() {
                     let _ = db_guard.finish_session_record(&session_id_task, "error");
                 }
-                ssh.set_session_status(
-                    &app,
-                    &session_id_task,
-                    "error",
-                    Some(message),
-                    true,
-                )
-                .await;
+                ssh.set_session_status(&app, &session_id_task, "error", Some(message), true)
+                    .await;
             }
         }
     });
@@ -555,8 +549,10 @@ async fn run_ssh_session(
     };
     let _ = stream.set_nodelay(true);
 
-    let mut config = client::Config::default();
-    config.nodelay = true;
+    let mut config = client::Config {
+        nodelay: true,
+        ..Default::default()
+    };
     if profile.keep_alive_interval_secs > 0 {
         config.keepalive_interval = Some(Duration::from_secs(u64::from(
             profile.keep_alive_interval_secs,
@@ -698,7 +694,9 @@ async fn authenticate_session(
                         loop {
                             match kbd {
                                 KeyboardInteractiveAuthResponse::Success => return Ok(()),
-                                KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                                KeyboardInteractiveAuthResponse::InfoRequest {
+                                    prompts, ..
+                                } => {
                                     let responses =
                                         prompts.iter().map(|_| password.clone()).collect();
                                     kbd = session
@@ -793,8 +791,7 @@ async fn authenticate_session(
                     }
                 }
                 Err(AppError::Ssh(
-                    "Authentication failed: no key in SSH agent was accepted by the server."
-                        .into(),
+                    "Authentication failed: no key in SSH agent was accepted by the server.".into(),
                 ))
             }
             #[cfg(not(unix))]
@@ -888,7 +885,10 @@ mod tests {
                 "AAAAC3".into(),
             )
             .await;
-        let rejected = mgr.resolve_host_key_prompt(&req_reject, false).await.unwrap();
+        let rejected = mgr
+            .resolve_host_key_prompt(&req_reject, false)
+            .await
+            .unwrap();
         assert!(rejected.is_none());
         assert!(!rx_reject.await.unwrap());
 

@@ -20,6 +20,7 @@ import type {
   LocalDirectoryListing,
   TransferRecord,
 } from "@/types/nexssh";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface SftpViewProps {
   connections: ConnectionProfile[];
@@ -98,7 +99,7 @@ export function SftpView({ connections, transfers }: SftpViewProps) {
   };
 
   const handleDeleteEntry = async (entryPath: string, name: string) => {
-    if (!window.confirm(`Delete local item "${name}"?`)) return;
+    if (!(await confirmDialog({ title: "Delete from disk?", message: `"${name}" will be permanently deleted from your computer. This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await api.deleteLocalEntry(entryPath);
       if (localListing) await loadLocalDir(localListing.currentPath);

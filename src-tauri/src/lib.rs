@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -80,6 +81,7 @@ pub fn run() {
             commands::import_encrypted_backup,
             commands::test_ssh_connection,
             commands::open_ssh_session,
+            commands::open_quick_session,
             commands::send_terminal_input,
             commands::resize_terminal,
             commands::close_ssh_session,

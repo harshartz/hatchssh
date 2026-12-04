@@ -96,9 +96,7 @@ pub fn list_local_directory(path: &str, include_hidden: bool) -> AppResult<Local
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
-    let parent_path = canonical
-        .parent()
-        .map(|p| p.to_string_lossy().to_string());
+    let parent_path = canonical.parent().map(|p| p.to_string_lossy().to_string());
 
     Ok(LocalDirectoryListing {
         current_path: canonical.to_string_lossy().to_string(),

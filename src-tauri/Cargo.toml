@@ -21,14 +21,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-keyring = { version = "3", features = ["linux-native"] }
+keyring = { version = "3", features = ["linux-native", "apple-native", "windows-native"] }
 argon2 = "0.5"
 aes-gcm = "0.10"
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
-tracing = "0.1"
 tracing-subscriber = "0.3"
 base64 = "0.22"
 russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console"] }

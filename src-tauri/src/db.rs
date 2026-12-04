@@ -490,14 +490,19 @@ impl Database {
             ],
         )?;
 
-        tx.execute("DELETE FROM connection_tags WHERE connection_id = ?1", [&id])?;
+        tx.execute(
+            "DELETE FROM connection_tags WHERE connection_id = ?1",
+            [&id],
+        )?;
         for tag_name in &payload.tags {
             let trimmed = tag_name.trim();
             if trimmed.is_empty() {
                 continue;
             }
             let tag_id: String = match tx
-                .query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| r.get(0))
+                .query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| {
+                    r.get(0)
+                })
                 .optional()?
             {
                 Some(existing) => existing,
@@ -670,7 +675,9 @@ impl Database {
     }
 
     pub fn delete_command(&self, id: &str) -> AppResult<()> {
-        let affected = self.conn.execute("DELETE FROM commands WHERE id = ?1", [id])?;
+        let affected = self
+            .conn
+            .execute("DELETE FROM commands WHERE id = ?1", [id])?;
         if affected == 0 {
             return Err(AppError::NotFound(format!("Command {id} not found")));
         }
@@ -742,7 +749,9 @@ impl Database {
     }
 
     pub fn delete_snippet(&self, id: &str) -> AppResult<()> {
-        let affected = self.conn.execute("DELETE FROM snippets WHERE id = ?1", [id])?;
+        let affected = self
+            .conn
+            .execute("DELETE FROM snippets WHERE id = ?1", [id])?;
         if affected == 0 {
             return Err(AppError::NotFound(format!("Snippet {id} not found")));
         }
@@ -847,7 +856,8 @@ impl Database {
 
     pub fn delete_ssh_key(&self, id: &str) -> AppResult<String> {
         let key = self.get_ssh_key_with_ref(id)?;
-        self.conn.execute("DELETE FROM ssh_keys WHERE id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM ssh_keys WHERE id = ?1", [id])?;
         Ok(key.private_key_ref)
     }
 
@@ -885,11 +895,12 @@ impl Database {
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let created_at = Utc::now().to_rfc3339();
-        let remote_host = if payload.forwarding_type == "dynamic" && payload.remote_host.trim().is_empty() {
-            "127.0.0.1".to_string()
-        } else {
-            payload.remote_host.trim().to_string()
-        };
+        let remote_host =
+            if payload.forwarding_type == "dynamic" && payload.remote_host.trim().is_empty() {
+                "127.0.0.1".to_string()
+            } else {
+                payload.remote_host.trim().to_string()
+            };
         self.conn.execute(
             "INSERT INTO tunnels (id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -927,7 +938,9 @@ impl Database {
     }
 
     pub fn delete_tunnel(&self, id: &str) -> AppResult<()> {
-        let affected = self.conn.execute("DELETE FROM tunnels WHERE id = ?1", [id])?;
+        let affected = self
+            .conn
+            .execute("DELETE FROM tunnels WHERE id = ?1", [id])?;
         if affected == 0 {
             return Err(AppError::NotFound(format!("Tunnel {id} not found")));
         }
@@ -1000,7 +1013,9 @@ impl Database {
     }
 
     pub fn delete_known_host(&self, id: &str) -> AppResult<()> {
-        let affected = self.conn.execute("DELETE FROM known_hosts WHERE id = ?1", [id])?;
+        let affected = self
+            .conn
+            .execute("DELETE FROM known_hosts WHERE id = ?1", [id])?;
         if affected == 0 {
             return Err(AppError::NotFound(format!("Known host {id} not found")));
         }
@@ -1273,14 +1288,19 @@ impl Database {
                 ],
             )?;
 
-            tx.execute("DELETE FROM connection_tags WHERE connection_id = ?1", [&c.id])?;
+            tx.execute(
+                "DELETE FROM connection_tags WHERE connection_id = ?1",
+                [&c.id],
+            )?;
             for tag_name in &c.tags {
                 let trimmed = tag_name.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
                 let tag_id: String = match tx
-                    .query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| r.get(0))
+                    .query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| {
+                        r.get(0)
+                    })
                     .optional()?
                 {
                     Some(existing) => existing,

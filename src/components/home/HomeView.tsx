@@ -1,0 +1,64 @@
+import { Clock } from "lucide-react";
+import { Logo } from "@/components/layout/Logo";
+import { QuickConnectForm, type QuickConnectSaveOptions } from "@/components/connections/QuickConnectForm";
+import type { ConnectionProfile, QuickConnectPayload } from "@/types/nexssh";
+
+interface HomeViewProps {
+  connections: ConnectionProfile[];
+  defaultPort: number;
+  onConnect: (profile: ConnectionProfile) => void;
+  onQuickConnect: (payload: QuickConnectPayload, save: QuickConnectSaveOptions | null) => Promise<void>;
+}
+
+export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }: HomeViewProps) {
+  const recent = connections
+    .filter((c) => c.lastConnectedAt)
+    .sort((a, b) => (b.lastConnectedAt ?? "").localeCompare(a.lastConnectedAt ?? ""))
+    .slice(0, 4);
+
+  return (
+    <div className="flex h-full overflow-y-auto">
+      <div className="m-auto w-full max-w-md px-6 py-10">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <Logo className="mb-3 h-11 w-11" />
+          <h1 className="text-xl font-semibold text-nex-text">Connect to a server</h1>
+          <p className="mt-1 text-sm text-nex-muted">
+            Pick a saved session from the sidebar, or enter details below.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-nex-border bg-nex-card p-6 shadow-sm">
+          <QuickConnectForm defaultPort={defaultPort} onConnect={onQuickConnect} />
+        </div>
+
+        {recent.length > 0 && (
+          <div className="mt-6">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-nex-muted">
+              <Clock className="h-3.5 w-3.5" /> Recent
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {recent.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onConnect(c)}
+                  className="rounded-lg border border-nex-border px-3 py-2 text-left transition hover:border-nex-primary/50 hover:bg-nex-card"
+                >
+                  <span className="block truncate text-sm font-medium text-nex-text">{c.name}</span>
+                  <span className="block truncate font-mono text-[11px] text-nex-muted">
+                    {c.username}@{c.host}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <p className="mt-8 text-center text-[11px] text-nex-muted/80">
+          <kbd className="font-mono">Ctrl+Shift+T</kbd> quick connect ·{" "}
+          <kbd className="font-mono">F11</kbd> full screen
+        </p>
+      </div>
+    </div>
+  );
+}

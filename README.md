@@ -41,32 +41,56 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the complete system diagr
 
 ---
 
-## Ubuntu Installation (When Release Artifacts Are Published)
+## Installation
 
-Once a GitHub Release (`v*.*.*`) is published via `.github/workflows/release.yml`, install and launch NEXSSH with one command:
+Replace `OWNER/REPO` with this repository's path on GitHub.
 
-```bash
-curl -fsSL https://github.com/<OWNER>/<REPO>/releases/latest/download/install.sh | bash -s -- --launch
-```
-
-Or install manually from the release assets:
+**Linux and macOS**
 
 ```bash
-# Install DEB package on Ubuntu 22.04 / 24.04 (amd64)
-sudo apt install ./nexssh_amd64.deb
-
-# Or run the AppImage directly (requires libfuse2 on Ubuntu 22.04+)
-chmod +x NEXSSH_*.AppImage
-./NEXSSH_*.AppImage
+curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | bash
 ```
 
-To build, install the `.deb`, and launch locally on Ubuntu right now from this repository:
+**Windows (PowerShell)**
+
+```powershell
+irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1 | iex
+```
+
+| System | What gets installed |
+| --- | --- |
+| Debian / Ubuntu / Mint | `.deb` via `apt` (x86_64, arm64) |
+| Fedora / RHEL / openSUSE | `.rpm` via `dnf` / `yum` / `zypper` |
+| Other Linux (Arch, etc.) | AppImage in `~/.local/bin` (no root needed) |
+| macOS 11+ (Intel & Apple Silicon) | `NEXSSH.app` in `/Applications`, `nexssh` linked on PATH |
+| Windows 10/11 | Per-user installer in `%LOCALAPPDATA%\NEXSSH`, added to PATH |
+
+Installer options (Linux/macOS), passed after `bash -s --`:
 
 ```bash
-./scripts/bootstrap-ubuntu.sh
+curl -fsSL .../install.sh | bash -s -- --version v0.2.0   # a specific release
+curl -fsSL .../install.sh | bash -s -- --method appimage  # force AppImage on Linux
+curl -fsSL .../install.sh | bash -s -- --uninstall        # remove NEXSSH
 ```
 
----
+Every download is verified against the release's `SHA256SUMS.txt`.
+
+### Version and updates
+
+```bash
+nexssh --version        # nexssh 0.2.0 (1a2b3c4 linux-x86_64)
+nexssh check-update     # compare with the latest GitHub release
+nexssh update           # download and install the latest release
+```
+
+## Publishing a Release (maintainers)
+
+```bash
+./scripts/release.sh 0.2.0          # bumps package.json + Cargo.toml, commits, tags v0.2.0
+git push origin HEAD --follow-tags  # triggers .github/workflows/release.yml
+```
+
+The release workflow builds Linux (x86_64 + arm64: deb, rpm, AppImage), macOS (universal .app) and Windows (x64 NSIS), then publishes one GitHub Release with stable asset names, the install scripts (with the repository filled in) and `SHA256SUMS.txt`.
 
 ## Development Setup (Ubuntu Linux)
 
