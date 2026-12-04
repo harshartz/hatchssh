@@ -42,7 +42,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$REPO" == */* && "$REPO" != *__GITHUB_REPO__* ]] \
+# The unrendered placeholder has no "/", so this also catches an unconfigured script.
+[[ "$REPO" == */* ]] \
   || die "release repository is not configured; pass --repo <owner/repo>"
 command -v curl >/dev/null || die "curl is required"
 

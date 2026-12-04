@@ -19,7 +19,8 @@ $Receipt = Join-Path $InstallDir "install-receipt.txt"
 function Say($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host "error: $msg" -ForegroundColor Red; throw $msg }
 
-if ($Repo -notmatch "/" -or $Repo -match "__GITHUB_REPO__") { Fail "Release repository is not configured; set `$env:NEXSSH_REPO = 'owner/repo'." }
+# The unrendered placeholder has no "/", so this also catches an unconfigured script.
+if ($Repo -notmatch "/") { Fail "Release repository is not configured; set `$env:NEXSSH_REPO = 'owner/repo'." }
 
 function Add-ToUserPath($dir) {
   $path = [Environment]::GetEnvironmentVariable("Path", "User")

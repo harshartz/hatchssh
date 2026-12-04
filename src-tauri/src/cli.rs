@@ -15,6 +15,36 @@ fn commit() -> Option<&'static str> {
     option_env!("NEXSSH_GIT_SHA").filter(|s| !s.is_empty())
 }
 
+/// Build a command for an external tool (curl, bash, powershell).
+///
+/// When running from an AppImage, the runtime points `LD_LIBRARY_PATH` (and GTK/GIO
+/// module paths) at libraries bundled inside the image. System tools started from
+/// here would load those instead of their own and crash, so strip them.
+fn system_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    if std::env::var_os("APPIMAGE").is_some() {
+        for var in [
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "GIO_MODULE_DIR",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GDK_PIXBUF_MODULEDIR",
+            "GSETTINGS_SCHEMA_DIR",
+            "GTK_PATH",
+            "GTK_EXE_PREFIX",
+            "GTK_DATA_PREFIX",
+            "GTK_IM_MODULE_FILE",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PERLLIB",
+            "QT_PLUGIN_PATH",
+        ] {
+            cmd.env_remove(var);
+        }
+    }
+    cmd
+}
+
 pub enum CliOutcome {
     /// Not a CLI invocation: start the desktop app.
     LaunchGui,
@@ -126,7 +156,7 @@ fn latest_release_tag() -> Result<String, String> {
         "this build has no release repository configured (built outside the release workflow)",
     )?;
     // curl ships with Linux, macOS and Windows 10+, which avoids bundling an HTTP/TLS stack.
-    let output = Command::new("curl")
+    let output = system_command("curl")
         .args([
             "-fsSL",
             "--max-time",
@@ -179,7 +209,7 @@ fn run_update(force: bool) -> i32 {
         // The installer must replace nexssh.exe, which is locked while this process runs,
         // so hand off to a separate PowerShell window and exit immediately.
         let script = format!("irm {base}/install.ps1 | iex");
-        Command::new("powershell")
+        system_command("powershell")
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
             .arg(format!("Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-NoExit','-Command','{script}'"))
             .status()
@@ -189,7 +219,7 @@ fn run_update(force: bool) -> i32 {
                 }
             })
     } else {
-        Command::new("bash")
+        system_command("bash")
             .arg("-c")
             .arg(format!(
                 "set -o pipefail; curl -fsSL {base}/install.sh | bash -s -- --force"

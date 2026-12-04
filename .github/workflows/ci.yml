@@ -81,3 +81,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck scripts/install.sh scripts/release.sh
+      - name: Rendered installer accepts its repository
+        run: |
+          sed "s|__GITHUB_REPO__|example/nexssh|g" scripts/install.sh > /tmp/install.sh
+          # With no install receipt, --uninstall must get past the repo check and fail on the receipt.
+          out=$(bash /tmp/install.sh --uninstall 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "no NEXSSH installation receipt"
+          # The unrendered script must still refuse to run.
+          bash scripts/install.sh --uninstall 2>&1 | grep -q "not configured"
