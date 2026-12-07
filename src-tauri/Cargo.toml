@@ -1,6 +1,6 @@
 [package]
 name = "nexssh"
-version = "0.1.1"
+version = "0.1.2"
 description = "NEXSSH — One Gateway. All Your Servers."
 authors = ["NEXSSH Contributors"]
 license = "MIT"
