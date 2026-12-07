@@ -68,7 +68,7 @@ export function ConfirmHost() {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="nex-modal fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => e.target === e.currentTarget && settle(false)}
     >
       <div
@@ -87,7 +87,7 @@ export function ConfirmHost() {
             <Icon className="h-5 w-5" />
           </div>
           <div className="min-w-0 pt-0.5">
-            <h2 id="confirm-title" className="text-[15px] font-semibold text-nex-text">
+            <h2 id="confirm-title" className="text-[16px] font-semibold text-nex-text">
               {current.title}
             </h2>
             {current.message && (

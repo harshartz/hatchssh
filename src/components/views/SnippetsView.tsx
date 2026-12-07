@@ -97,7 +97,7 @@ export function SnippetsView({
             <div key={snip.id} className="rounded-xl border border-nex-border bg-nex-card p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-nex-text">{snip.title}</span>
-                <span className="rounded bg-nex-bg px-2 py-0.5 text-[11px] font-semibold text-nex-accent">
+                <span className="rounded bg-nex-bg px-2 py-0.5 text-[12px] font-semibold text-nex-accent">
                   {snip.category}
                 </span>
               </div>
@@ -108,7 +108,7 @@ export function SnippetsView({
                 <button
                   type="button"
                   onClick={() => void copyContent(snip)}
-                  className="inline-flex items-center gap-1 rounded border border-nex-border px-2 py-1 text-[11px] text-nex-text hover:border-nex-accent"
+                  className="inline-flex items-center gap-1 rounded border border-nex-border px-2 py-1 text-[12px] text-nex-text hover:border-nex-accent"
                 >
                   {copiedId === snip.id ? (
                     <Check className="h-3 w-3 text-nex-success" />
@@ -144,7 +144,7 @@ export function SnippetsView({
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-lg rounded-2xl border border-nex-border bg-nex-card shadow-2xl">
             <div className="flex items-center justify-between border-b border-nex-border px-6 py-4">
               <h2 className="text-base font-bold text-nex-text">

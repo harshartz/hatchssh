@@ -235,6 +235,9 @@ pub struct AppSettings {
     pub default_timeout_secs: u32,
     pub default_keep_alive_secs: u32,
     pub require_master_password: bool,
+    /// Selecting terminal text copies it; right-click pastes (PuTTY-style).
+    #[serde(default)]
+    pub terminal_copy_on_select: bool,
 }
 
 impl Default for AppSettings {
@@ -249,6 +252,7 @@ impl Default for AppSettings {
             default_timeout_secs: 15,
             default_keep_alive_secs: 30,
             require_master_password: false,
+            terminal_copy_on_select: false,
         }
     }
 }

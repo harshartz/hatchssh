@@ -10,7 +10,7 @@ export function HostKeyModal({ prompt, onDecision }: HostKeyModalProps) {
   const isChanged = prompt.status === "changed";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+    <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div
         className={`w-full max-w-lg rounded-2xl border bg-nex-card p-6 shadow-2xl ${
           isChanged ? "border-nex-error" : "border-nex-warning/60"

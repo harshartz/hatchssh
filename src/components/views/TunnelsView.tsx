@@ -122,7 +122,7 @@ export function TunnelsView({
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-nex-text">{t.name}</span>
-                  <span className="rounded bg-nex-bg px-2 py-0.5 text-[11px] font-semibold uppercase text-nex-accent">
+                  <span className="rounded bg-nex-bg px-2 py-0.5 text-[12px] font-semibold uppercase text-nex-accent">
                     {t.forwardingType}
                   </span>
                 </div>
@@ -131,7 +131,7 @@ export function TunnelsView({
                     ? `SOCKS5 ${t.localHost}:${t.localPort}`
                     : `${t.localHost}:${t.localPort} → ${t.remoteHost}:${t.remotePort}`}
                 </div>
-                <div className="mt-1 text-[11px] text-nex-muted">
+                <div className="mt-1 text-[12px] text-nex-muted">
                   Gateway: {connLabel(t.connectionId)}
                 </div>
               </div>
@@ -172,7 +172,7 @@ export function TunnelsView({
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-lg rounded-2xl border border-nex-border bg-nex-card shadow-2xl">
             <div className="flex items-center justify-between border-b border-nex-border px-6 py-4">
               <h2 className="text-base font-bold text-nex-text">

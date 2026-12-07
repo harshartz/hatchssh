@@ -132,11 +132,11 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-nex-text">{k.name}</span>
-                  <span className="rounded bg-nex-bg px-2 py-0.5 text-[11px] font-semibold uppercase text-nex-accent">
+                  <span className="rounded bg-nex-bg px-2 py-0.5 text-[12px] font-semibold uppercase text-nex-accent">
                     {k.algorithm}
                   </span>
                   {k.hasPassphrase && (
-                    <span className="inline-flex items-center gap-1 rounded bg-nex-success/15 px-2 py-0.5 text-[11px] text-nex-success">
+                    <span className="inline-flex items-center gap-1 rounded bg-nex-success/15 px-2 py-0.5 text-[12px] text-nex-success">
                       <ShieldCheck className="h-3 w-3" />
                       Passphrase
                     </span>
@@ -182,7 +182,7 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
       )}
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-xl rounded-2xl border border-nex-border bg-nex-card shadow-2xl">
             <div className="flex items-center justify-between border-b border-nex-border px-6 py-4">
               <h2 className="text-base font-bold text-nex-text">Import SSH Key</h2>

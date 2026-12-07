@@ -372,7 +372,7 @@ impl SessionManager {
     }
 }
 
-struct NexsshClientHandler {
+pub(crate) struct NexsshClientHandler {
     host: String,
     port: u16,
     db: Arc<StdMutex<Database>>,
@@ -515,15 +515,15 @@ pub async fn spawn_ssh_session(
     Ok(session_id)
 }
 
-async fn run_ssh_session(
+/// Open a TCP connection, run the SSH handshake (including interactive host-key
+/// verification) and authenticate. Shared by terminal sessions and SFTP.
+pub(crate) async fn connect_and_authenticate(
     app: &AppHandle,
     db: &Arc<StdMutex<Database>>,
     ssh: &Arc<SessionManager>,
-    session_id: &str,
     profile: &ConnectionProfile,
     credentials: AuthCredentials,
-    mut cmd_rx: mpsc::UnboundedReceiver<SessionCommand>,
-) -> AppResult<()> {
+) -> AppResult<client::Handle<NexsshClientHandler>> {
     let addr = format!("{}:{}", profile.host, profile.port);
     let connect_timeout = Duration::from_secs(u64::from(profile.connect_timeout_secs.max(3)));
 
@@ -582,6 +582,20 @@ async fn run_ssh_session(
     }
 
     authenticate_session(&mut session, &profile.username, credentials).await?;
+    Ok(session)
+}
+
+
+async fn run_ssh_session(
+    app: &AppHandle,
+    db: &Arc<StdMutex<Database>>,
+    ssh: &Arc<SessionManager>,
+    session_id: &str,
+    profile: &ConnectionProfile,
+    credentials: AuthCredentials,
+    mut cmd_rx: mpsc::UnboundedReceiver<SessionCommand>,
+) -> AppResult<()> {
+    let session = connect_and_authenticate(app, db, ssh, profile, credentials).await?;
 
     let mut channel = session
         .channel_open_session()

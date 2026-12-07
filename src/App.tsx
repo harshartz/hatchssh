@@ -74,6 +74,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultTimeoutSecs: 15,
   defaultKeepAliveSecs: 30,
   requireMasterPassword: false,
+  terminalCopyOnSelect: false,
 };
 
 const DEFAULT_VAULT_STATUS: VaultStatus = {
@@ -534,7 +535,7 @@ export function App() {
         />
 
         {bannerNotice && (
-          <div className="flex items-center justify-between gap-4 border-b border-nex-warning/30 bg-nex-warning/10 px-4 py-1.5 text-xs text-nex-warning">
+          <div className="flex animate-slide-down items-center justify-between gap-4 border-b border-nex-warning/30 bg-nex-warning/10 px-4 py-1.5 text-xs text-nex-warning">
             <span>{bannerNotice}</span>
             <button
               type="button"
@@ -549,7 +550,7 @@ export function App() {
         <main className="relative min-h-0 flex-1 overflow-hidden">
           {/* Terminals stay mounted underneath other views so sessions keep streaming. */}
           {tabs.length > 0 && (
-            <div className={terminalVisible ? "h-full" : "hidden"}>
+            <div className={terminalVisible ? "h-full animate-fade-in" : "hidden"}>
               <TerminalWorkspace
                 tabs={tabs}
                 paneState={paneState}
@@ -559,6 +560,7 @@ export function App() {
                 fontFamily={settings.terminalFontFamily}
                 fontSize={settings.terminalFontSize}
                 scrollback={settings.terminalScrollback}
+                copyOnSelect={settings.terminalCopyOnSelect}
                 onFocusPane={handleFocusPane}
                 onSelectTab={selectTab}
                 onShowInPane={handleShowInPane}
@@ -571,120 +573,125 @@ export function App() {
             </div>
           )}
 
-          {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
-            <HomeView
-              connections={connections}
-              defaultPort={settings.defaultSshPort}
-              onConnect={(p) => void handleConnect(p)}
-              onQuickConnect={handleQuickConnect}
-            />
-          )}
+          {!terminalVisible && (
+            // Keyed by section so each view switch replays the enter animation.
+            <div key={section === "terminal" ? "home" : section} className="h-full animate-view-in">
+              {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
+                <HomeView
+                  connections={connections}
+                  defaultPort={settings.defaultSshPort}
+                  onConnect={(p) => void handleConnect(p)}
+                  onQuickConnect={handleQuickConnect}
+                />
+              )}
 
-          {section === "keys" && (
-            <SshKeysView
-              keys={sshKeys}
-              onSaveKey={async (payload) => {
-                await api.saveSshKey(payload);
-                await loadWorkspace();
-              }}
-              onDeleteKey={async (id) => {
-                await api.deleteSshKey(id);
-                await loadWorkspace();
-              }}
-            />
-          )}
+              {section === "keys" && (
+                <SshKeysView
+                  keys={sshKeys}
+                  onSaveKey={async (payload) => {
+                    await api.saveSshKey(payload);
+                    await loadWorkspace();
+                  }}
+                  onDeleteKey={async (id) => {
+                    await api.deleteSshKey(id);
+                    await loadWorkspace();
+                  }}
+                />
+              )}
 
-          {section === "sftp" && <SftpView connections={connections} transfers={transfers} />}
+              {section === "sftp" && <SftpView connections={connections} transfers={transfers} />}
 
-          {section === "tunnels" && (
-            <TunnelsView
-              tunnels={tunnels}
-              connections={connections}
-              onSaveTunnel={async (payload) => {
-                await api.saveTunnel(payload);
-                await loadWorkspace();
-              }}
-              onDeleteTunnel={async (id) => {
-                await api.deleteTunnel(id);
-                await loadWorkspace();
-              }}
-            />
-          )}
+              {section === "tunnels" && (
+                <TunnelsView
+                  tunnels={tunnels}
+                  connections={connections}
+                  onSaveTunnel={async (payload) => {
+                    await api.saveTunnel(payload);
+                    await loadWorkspace();
+                  }}
+                  onDeleteTunnel={async (id) => {
+                    await api.deleteTunnel(id);
+                    await loadWorkspace();
+                  }}
+                />
+              )}
 
-          {section === "commands" && (
-            <CommandsView
-              commands={commands}
-              onSaveCommand={async (payload) => {
-                await api.saveCommand(payload);
-                await loadWorkspace();
-              }}
-              onToggleFavorite={async (id) => {
-                await api.toggleCommandFavorite(id);
-                await loadWorkspace();
-              }}
-              onDeleteCommand={async (id) => {
-                await api.deleteCommand(id);
-                await loadWorkspace();
-              }}
-            />
-          )}
+              {section === "commands" && (
+                <CommandsView
+                  commands={commands}
+                  onSaveCommand={async (payload) => {
+                    await api.saveCommand(payload);
+                    await loadWorkspace();
+                  }}
+                  onToggleFavorite={async (id) => {
+                    await api.toggleCommandFavorite(id);
+                    await loadWorkspace();
+                  }}
+                  onDeleteCommand={async (id) => {
+                    await api.deleteCommand(id);
+                    await loadWorkspace();
+                  }}
+                />
+              )}
 
-          {section === "snippets" && (
-            <SnippetsView
-              snippets={snippets}
-              onSaveSnippet={async (payload) => {
-                await api.saveSnippet(payload);
-                await loadWorkspace();
-              }}
-              onDeleteSnippet={async (id) => {
-                await api.deleteSnippet(id);
-                await loadWorkspace();
-              }}
-            />
-          )}
+              {section === "snippets" && (
+                <SnippetsView
+                  snippets={snippets}
+                  onSaveSnippet={async (payload) => {
+                    await api.saveSnippet(payload);
+                    await loadWorkspace();
+                  }}
+                  onDeleteSnippet={async (id) => {
+                    await api.deleteSnippet(id);
+                    await loadWorkspace();
+                  }}
+                />
+              )}
 
-          {section === "history" && (
-            <HistoryView
-              history={history}
-              onClearHistory={async () => {
-                await api.clearHistory();
-                await loadWorkspace();
-              }}
-            />
-          )}
+              {section === "history" && (
+                <HistoryView
+                  history={history}
+                  onClearHistory={async () => {
+                    await api.clearHistory();
+                    await loadWorkspace();
+                  }}
+                />
+              )}
 
-          {section === "settings" && (
-            <SettingsView
-              settings={settings}
-              vaultStatus={vaultStatus}
-              knownHosts={knownHosts}
-              onSave={async (next) => {
-                if (isTauriRuntime()) {
-                  const saved = await api.updateSettings(next);
-                  setSettings(saved);
-                } else {
-                  setSettings(next);
-                }
-              }}
-              onUnlockVault={async (pw) => {
-                const status = await api.unlockVault(pw);
-                setVaultStatus(status);
-              }}
-              onLockVault={async () => {
-                const status = await api.lockVault();
-                setVaultStatus(status);
-              }}
-              onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
-              onImportBackup={async (path, pw) => {
-                const count = await api.importEncryptedBackup(path, pw);
-                await loadWorkspace();
-                return count;
-              }}
-              onDeleteKnownHost={async (id) => {
-                await api.deleteKnownHost(id);
-                await loadWorkspace();
-              }}
-            />
+              {section === "settings" && (
+                <SettingsView
+                  settings={settings}
+                  vaultStatus={vaultStatus}
+                  knownHosts={knownHosts}
+                  onSave={async (next) => {
+                    if (isTauriRuntime()) {
+                      const saved = await api.updateSettings(next);
+                      setSettings(saved);
+                    } else {
+                      setSettings(next);
+                    }
+                  }}
+                  onUnlockVault={async (pw) => {
+                    const status = await api.unlockVault(pw);
+                    setVaultStatus(status);
+                  }}
+                  onLockVault={async () => {
+                    const status = await api.lockVault();
+                    setVaultStatus(status);
+                  }}
+                  onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
+                  onImportBackup={async (path, pw) => {
+                    const count = await api.importEncryptedBackup(path, pw);
+                    await loadWorkspace();
+                    return count;
+                  }}
+                  onDeleteKnownHost={async (id) => {
+                    await api.deleteKnownHost(id);
+                    await loadWorkspace();
+                  }}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>

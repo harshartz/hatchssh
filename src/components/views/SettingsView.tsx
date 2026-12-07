@@ -134,7 +134,7 @@ export function SettingsView({
           <h1 className="flex items-baseline gap-2 text-xl font-bold text-nex-text">
             Application Settings
             {appVersion && (
-              <span className="rounded-md bg-nex-sidebar px-1.5 py-0.5 font-mono text-[11px] font-medium text-nex-muted ring-1 ring-nex-border">
+              <span className="rounded-md bg-nex-sidebar px-1.5 py-0.5 font-mono text-[12px] font-medium text-nex-muted ring-1 ring-nex-border">
                 v{appVersion}
               </span>
             )}
@@ -199,6 +199,20 @@ export function SettingsView({
             />
           </div>
         </div>
+        <label className="flex items-start gap-2 text-xs text-nex-text">
+          <input
+            type="checkbox"
+            checked={form.terminalCopyOnSelect}
+            onChange={(e) => setForm({ ...form, terminalCopyOnSelect: e.target.checked })}
+            className="mt-0.5 h-4 w-4 rounded border-nex-border bg-nex-bg"
+          />
+          <span>
+            Copy on select, paste on right-click
+            <span className="block text-nex-muted">
+              Selecting text in a terminal copies it to the clipboard; right-clicking pastes the clipboard into the session.
+            </span>
+          </span>
+        </label>
       </section>
 
       <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-4">
@@ -364,7 +378,7 @@ export function SettingsView({
                     {kh.host}:{kh.port}{" "}
                     <span className="ml-2 text-nex-accent">{kh.keyType}</span>
                   </div>
-                  <div className="truncate font-mono text-[11px] text-nex-muted">
+                  <div className="truncate font-mono text-[12px] text-nex-muted">
                     {kh.fingerprint}
                   </div>
                 </div>

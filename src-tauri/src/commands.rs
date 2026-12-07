@@ -26,12 +26,14 @@ use crate::secrets::{
     decrypt_backup_bundle, delete_keyring_secret, encrypt_backup_bundle, get_keyring_secret,
     store_keyring_secret, write_private_file, VaultState, VaultStatus,
 };
+use crate::sftp::{self, Progress, RemoteDirectoryListing, SftpConnection, SftpManager};
 use crate::ssh_engine::{expand_tilde, spawn_ssh_session, AuthCredentials, SessionManager};
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
     pub vault: Arc<Mutex<VaultState>>,
     pub ssh: Arc<SessionManager>,
+    pub sftp: Arc<SftpManager>,
 }
 
 #[derive(Debug, Serialize)]
@@ -840,5 +842,174 @@ pub async fn resolve_host_key_prompt(
             &verified.public_key_b64,
         )?;
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// SFTP
+
+/// Cached SFTP connection for a saved profile, opening one (with the profile's
+/// saved credentials) if needed.
+async fn sftp_connection(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    connection_id: &str,
+) -> AppResult<Arc<SftpConnection>> {
+    if let Some(conn) = state.sftp.cached(connection_id).await {
+        return Ok(conn);
+    }
+    let profile = {
+        let db = lock_db(state)?;
+        db.get_connection(connection_id)?
+    };
+    state
+        .sftp
+        .get_or_connect(app, &state.db, &state.ssh, &profile, || {
+            resolve_connection_credentials(state, &profile)
+        })
+        .await
+}
+
+/// Drop the cached connection if `result` failed because the link itself broke.
+async fn evict_if_broken<T>(state: &State<'_, AppState>, connection_id: &str, result: &AppResult<T>) {
+    if let Err(err) = result {
+        if sftp::is_connection_error(err) {
+            state.sftp.evict(connection_id).await;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn sftp_list_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    path: String,
+    include_hidden: bool,
+) -> AppResult<RemoteDirectoryListing> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let result = sftp::list_dir(&conn, &path, include_hidden).await;
+    if matches!(&result, Err(e) if sftp::is_connection_error(e)) {
+        // The cached connection went stale (e.g. server restarted): reconnect once.
+        state.sftp.evict(&connection_id).await;
+        let conn = sftp_connection(&app, &state, &connection_id).await?;
+        return sftp::list_dir(&conn, &path, include_hidden).await;
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn sftp_create_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    parent_path: String,
+    name: String,
+) -> AppResult<String> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let result = sftp::create_dir(&conn, &parent_path, &name).await;
+    evict_if_broken(&state, &connection_id, &result).await;
+    result
+}
+
+#[tauri::command]
+pub async fn sftp_rename(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    old_path: String,
+    new_name: String,
+) -> AppResult<String> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let result = sftp::rename(&conn, &old_path, &new_name).await;
+    evict_if_broken(&state, &connection_id, &result).await;
+    result
+}
+
+#[tauri::command]
+pub async fn sftp_delete(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    path: String,
+) -> AppResult<()> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let result = sftp::delete(&conn, &path).await;
+    evict_if_broken(&state, &connection_id, &result).await;
+    result
+}
+
+fn file_name_of(path: &str) -> String {
+    Path::new(path.trim_end_matches('/'))
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn finish_transfer_record(
+    state: &State<'_, AppState>,
+    mut record: TransferRecord,
+    bytes: u64,
+    ok: bool,
+) -> TransferRecord {
+    let status = if ok { "completed" } else { "failed" };
+    if let Ok(db) = state.db.lock() {
+        let _ = db.finish_transfer(&record.id, bytes as i64, status);
+    }
+    record.bytes_transferred = bytes as i64;
+    record.status = status.into();
+    record
+}
+
+/// Upload a local file or folder into a remote directory. Progress is streamed as
+/// `sftp://progress` events; the transfer is recorded in transfer history.
+#[tauri::command]
+pub async fn sftp_upload(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    local_path: String,
+    remote_dir: String,
+) -> AppResult<TransferRecord> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let name = file_name_of(&local_path);
+    let remote_target = sftp::join_remote(&remote_dir, &name);
+    let record = {
+        let db = lock_db(&state)?;
+        db.create_transfer(Some(&connection_id), "upload", &local_path, &remote_target)?
+    };
+    let mut progress = Progress::new(&app, &record.id, &connection_id, "upload", name);
+    let result = sftp::upload(&conn, Path::new(&local_path), &remote_dir, &mut progress).await;
+    evict_if_broken(&state, &connection_id, &result).await;
+    let record = finish_transfer_record(&state, record, progress.bytes_done(), result.is_ok());
+    result.map(|_| record)
+}
+
+/// Download a remote file or folder into a local directory.
+#[tauri::command]
+pub async fn sftp_download(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    connection_id: String,
+    remote_path: String,
+    local_dir: String,
+) -> AppResult<TransferRecord> {
+    let conn = sftp_connection(&app, &state, &connection_id).await?;
+    let name = file_name_of(&remote_path);
+    let local_target = Path::new(&local_dir).join(&name).to_string_lossy().into_owned();
+    let record = {
+        let db = lock_db(&state)?;
+        db.create_transfer(Some(&connection_id), "download", &local_target, &remote_path)?
+    };
+    let mut progress = Progress::new(&app, &record.id, &connection_id, "download", name);
+    let result = sftp::download(&conn, &remote_path, Path::new(&local_dir), &mut progress).await;
+    evict_if_broken(&state, &connection_id, &result).await;
+    let record = finish_transfer_record(&state, record, progress.bytes_done(), result.is_ok());
+    result.map(|_| record)
+}
+
+#[tauri::command]
+pub async fn sftp_disconnect(state: State<'_, AppState>, connection_id: String) -> AppResult<()> {
+    state.sftp.evict(&connection_id).await;
     Ok(())
 }

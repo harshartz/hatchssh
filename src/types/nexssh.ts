@@ -216,6 +216,20 @@ export interface LocalDirectoryListing {
   entries: LocalFileEntry[];
 }
 
+/** Remote SFTP listings share the local listing shape. */
+export type RemoteFileEntry = LocalFileEntry;
+export type RemoteDirectoryListing = LocalDirectoryListing;
+
+export interface TransferProgressEvent {
+  transferId: string;
+  connectionId: string;
+  direction: "upload" | "download";
+  name: string;
+  currentFile: string;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
 export interface VaultStatus {
   initialized: boolean;
   unlocked: boolean;
@@ -258,4 +272,6 @@ export interface AppSettings {
   defaultTimeoutSecs: number;
   defaultKeepAliveSecs: number;
   requireMasterPassword: boolean;
+  /** Selecting terminal text copies it; right-click pastes. */
+  terminalCopyOnSelect: boolean;
 }

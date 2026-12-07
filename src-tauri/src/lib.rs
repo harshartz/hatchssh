@@ -4,6 +4,7 @@ pub mod db;
 pub mod error;
 pub mod local_fs;
 pub mod secrets;
+pub mod sftp;
 pub mod ssh_config;
 pub mod ssh_engine;
 
@@ -13,6 +14,7 @@ use tauri::Manager;
 use commands::AppState;
 use db::Database;
 use secrets::VaultState;
+use sftp::SftpManager;
 use ssh_engine::SessionManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -22,6 +24,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -35,6 +38,7 @@ pub fn run() {
                 db: Arc::new(Mutex::new(database)),
                 vault: Arc::new(Mutex::new(vault)),
                 ssh,
+                sftp: Arc::new(SftpManager::new()),
             });
             Ok(())
         })
@@ -87,6 +91,13 @@ pub fn run() {
             commands::resize_terminal,
             commands::close_ssh_session,
             commands::resolve_host_key_prompt,
+            commands::sftp_list_directory,
+            commands::sftp_create_directory,
+            commands::sftp_rename,
+            commands::sftp_delete,
+            commands::sftp_upload,
+            commands::sftp_download,
+            commands::sftp_disconnect,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NEXSSH");

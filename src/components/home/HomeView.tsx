@@ -45,7 +45,7 @@ export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }
                   className="rounded-lg border border-nex-border px-3 py-2 text-left transition hover:border-nex-primary/50 hover:bg-nex-card"
                 >
                   <span className="block truncate text-sm font-medium text-nex-text">{c.name}</span>
-                  <span className="block truncate font-mono text-[11px] text-nex-muted">
+                  <span className="block truncate font-mono text-[12px] text-nex-muted">
                     {c.username}@{c.host}
                   </span>
                 </button>
@@ -54,7 +54,7 @@ export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }
           </div>
         )}
 
-        <p className="mt-8 text-center text-[11px] text-nex-muted/80">
+        <p className="mt-8 text-center text-[12px] text-nex-muted/80">
           <kbd className="font-mono">Ctrl+Shift+T</kbd> quick connect ·{" "}
           <kbd className="font-mono">F11</kbd> full screen
         </p>

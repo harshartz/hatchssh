@@ -99,7 +99,7 @@ export function Sidebar({
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-nex-text">{c.name}</span>
-            <span className="block truncate font-mono text-[11px] text-nex-muted">
+            <span className="block truncate font-mono text-[12px] text-nex-muted">
               {c.username}@{c.host}
             </span>
           </span>
@@ -135,7 +135,7 @@ export function Sidebar({
   };
 
   const sectionLabel = (text: string) => (
-    <div className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-nex-muted/80">
+    <div className="px-2.5 pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wider text-nex-muted/80">
       {text}
     </div>
   );
@@ -150,7 +150,7 @@ export function Sidebar({
           aria-label="Home"
         >
           <Logo className="h-7 w-7" />
-          <span className="text-[15px] font-bold tracking-wide text-nex-text">
+          <span className="text-[16px] font-bold tracking-wide text-nex-text">
             NEX<span className="text-nex-accent">SSH</span>
           </span>
         </button>

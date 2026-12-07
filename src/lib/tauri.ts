@@ -13,6 +13,7 @@ import type {
   SnippetItem,
   SshKeyRecord,
   TransferRecord,
+  RemoteDirectoryListing,
   TunnelProfile,
   UpsertCommandPayload,
   UpsertConnectionPayload,
@@ -90,6 +91,20 @@ export const api = {
   renameLocalEntry: (oldPath: string, newName: string) =>
     safeInvoke<string>("rename_local_entry", { oldPath, newName }),
   deleteLocalEntry: (path: string) => safeInvoke<void>("delete_local_entry", { path }),
+
+  sftpListDirectory: (connectionId: string, path: string, includeHidden: boolean) =>
+    safeInvoke<RemoteDirectoryListing>("sftp_list_directory", { connectionId, path, includeHidden }),
+  sftpCreateDirectory: (connectionId: string, parentPath: string, name: string) =>
+    safeInvoke<string>("sftp_create_directory", { connectionId, parentPath, name }),
+  sftpRename: (connectionId: string, oldPath: string, newName: string) =>
+    safeInvoke<string>("sftp_rename", { connectionId, oldPath, newName }),
+  sftpDelete: (connectionId: string, path: string) =>
+    safeInvoke<void>("sftp_delete", { connectionId, path }),
+  sftpUpload: (connectionId: string, localPath: string, remoteDir: string) =>
+    safeInvoke<TransferRecord>("sftp_upload", { connectionId, localPath, remoteDir }),
+  sftpDownload: (connectionId: string, remotePath: string, localDir: string) =>
+    safeInvoke<TransferRecord>("sftp_download", { connectionId, remotePath, localDir }),
+  sftpDisconnect: (connectionId: string) => safeInvoke<void>("sftp_disconnect", { connectionId }),
 
   getSettings: () => safeInvoke<AppSettings>("get_settings"),
   updateSettings: (settings: AppSettings) =>

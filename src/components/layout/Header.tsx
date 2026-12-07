@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Columns2,
@@ -15,6 +16,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { ContextMenu, type ContextMenuEntry } from "@/components/common/ContextMenu";
 import type { PaneLayout } from "@/lib/paneLayout";
 import type { TerminalTab } from "@/types/nexssh";
 
@@ -70,6 +72,22 @@ export function Header({
   onToggleTheme,
   onToggleFullscreen,
 }: HeaderProps) {
+  const [menu, setMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
+  const menuTab = menu ? tabs.find((t) => t.sessionId === menu.sessionId) : undefined;
+  const menuItems: ContextMenuEntry[] = menuTab
+    ? [
+        { label: "Duplicate", icon: Copy, shortcut: "Ctrl+Shift+D", onSelect: () => onDuplicateTab(menuTab.sessionId) },
+        {
+          label: "Reconnect",
+          icon: RefreshCw,
+          disabled: !(menuTab.status === "error" || menuTab.status === "disconnected"),
+          onSelect: () => onReconnectTab(menuTab.sessionId),
+        },
+        "separator",
+        { label: "Close", icon: X, shortcut: "Ctrl+Shift+W", danger: true, onSelect: () => onCloseTab(menuTab.sessionId) },
+      ]
+    : [];
+
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b border-nex-border bg-nex-sidebar px-2">
       <button
@@ -93,7 +111,11 @@ export function Header({
               key={tab.sessionId}
               role="tab"
               aria-selected={active}
-              className={`group flex shrink-0 items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition ${
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu({ x: e.clientX, y: e.clientY, sessionId: tab.sessionId });
+              }}
+              className={`group flex shrink-0 animate-tab-in items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition ${
                 active
                   ? "bg-nex-card text-nex-text shadow-sm ring-1 ring-nex-border"
                   : "text-nex-muted hover:bg-nex-card/60 hover:text-nex-text"
@@ -117,21 +139,12 @@ export function Header({
                 <span className="truncate font-medium">{tab.title}</span>
                 {onScreen && panes.length > 1 && (
                   <span
-                    className="rounded bg-nex-sidebar px-1 font-mono text-[10px] text-nex-muted ring-1 ring-nex-border"
+                    className="rounded bg-nex-sidebar px-1 font-mono text-[11px] text-nex-muted ring-1 ring-nex-border"
                     title={`Shown in pane ${slot + 1}`}
                   >
                     {slot + 1}
                   </span>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onDuplicateTab(tab.sessionId)}
-                aria-label={`Duplicate ${tab.title}`}
-                title="Duplicate (Ctrl+Shift+D)"
-                className="hidden rounded p-0.5 opacity-60 hover:text-nex-text hover:opacity-100 group-hover:block"
-              >
-                <Copy className="h-3 w-3" />
               </button>
               {failed && (
                 <button
@@ -216,6 +229,9 @@ export function Header({
           {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
         </button>
       </div>
+      {menu && menuTab && (
+        <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
+      )}
     </header>
   );
 }

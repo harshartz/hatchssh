@@ -29,7 +29,7 @@ export function MasterPasswordModal({ onUnlock }: MasterPasswordModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-nex-bg/95 p-4 backdrop-blur-md">
+    <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-nex-bg/95 p-4 backdrop-blur-md">
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="w-full max-w-md rounded-2xl border border-nex-border bg-nex-card p-6 shadow-2xl space-y-4"
