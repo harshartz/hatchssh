@@ -22,7 +22,9 @@ use tokio::sync::Mutex;
 
 use crate::db::{ConnectionProfile, Database};
 use crate::error::{AppError, AppResult};
-use crate::ssh_engine::{connect_and_authenticate, AuthCredentials, NexsshClientHandler, SessionManager};
+use crate::ssh_engine::{
+    connect_and_authenticate, AuthCredentials, NexsshClientHandler, SessionManager,
+};
 
 const COPY_CHUNK: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
@@ -219,7 +221,11 @@ pub async fn list_dir(
     path: &str,
     include_hidden: bool,
 ) -> AppResult<RemoteDirectoryListing> {
-    let requested = if path.trim().is_empty() { "." } else { path.trim() };
+    let requested = if path.trim().is_empty() {
+        "."
+    } else {
+        path.trim()
+    };
     let current = conn
         .sftp
         .canonicalize(requested)
@@ -243,7 +249,10 @@ pub async fn list_dir(
         let is_symlink = lmeta.is_symlink();
         // Follow symlinks so linked folders open like folders.
         let meta = if is_symlink {
-            conn.sftp.metadata(entry_path.as_str()).await.unwrap_or(lmeta)
+            conn.sftp
+                .metadata(entry_path.as_str())
+                .await
+                .unwrap_or(lmeta)
         } else {
             lmeta
         };
@@ -292,7 +301,9 @@ pub async fn rename(conn: &SftpConnection, old_path: &str, new_name: &str) -> Ap
 /// Delete a remote file, or a folder and everything inside it.
 pub async fn delete(conn: &SftpConnection, path: &str) -> AppResult<()> {
     if path.trim().is_empty() || path.trim_end_matches('/').is_empty() {
-        return Err(AppError::Validation("Refusing to delete the remote root".into()));
+        return Err(AppError::Validation(
+            "Refusing to delete the remote root".into(),
+        ));
     }
     let meta = conn
         .sftp
@@ -495,7 +506,9 @@ pub async fn download(
 ) -> AppResult<PathBuf> {
     let name = remote_name(remote_path);
     if name.is_empty() {
-        return Err(AppError::Validation(format!("Cannot download {remote_path}")));
+        return Err(AppError::Validation(format!(
+            "Cannot download {remote_path}"
+        )));
     }
     let local_root = local_dir.join(&name);
 
@@ -536,7 +549,11 @@ pub async fn download(
             }
         }
     } else {
-        files.push((remote_path.to_string(), local_root.clone(), meta.size.unwrap_or(0)));
+        files.push((
+            remote_path.to_string(),
+            local_root.clone(),
+            meta.size.unwrap_or(0),
+        ));
     }
     progress.event.bytes_total = files.iter().map(|f| f.2).sum();
 

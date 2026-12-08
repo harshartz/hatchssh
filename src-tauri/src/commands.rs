@@ -871,7 +871,11 @@ async fn sftp_connection(
 }
 
 /// Drop the cached connection if `result` failed because the link itself broke.
-async fn evict_if_broken<T>(state: &State<'_, AppState>, connection_id: &str, result: &AppResult<T>) {
+async fn evict_if_broken<T>(
+    state: &State<'_, AppState>,
+    connection_id: &str,
+    result: &AppResult<T>,
+) {
     if let Err(err) = result {
         if sftp::is_connection_error(err) {
             state.sftp.evict(connection_id).await;
@@ -996,10 +1000,18 @@ pub async fn sftp_download(
 ) -> AppResult<TransferRecord> {
     let conn = sftp_connection(&app, &state, &connection_id).await?;
     let name = file_name_of(&remote_path);
-    let local_target = Path::new(&local_dir).join(&name).to_string_lossy().into_owned();
+    let local_target = Path::new(&local_dir)
+        .join(&name)
+        .to_string_lossy()
+        .into_owned();
     let record = {
         let db = lock_db(&state)?;
-        db.create_transfer(Some(&connection_id), "download", &local_target, &remote_path)?
+        db.create_transfer(
+            Some(&connection_id),
+            "download",
+            &local_target,
+            &remote_path,
+        )?
     };
     let mut progress = Progress::new(&app, &record.id, &connection_id, "download", name);
     let result = sftp::download(&conn, &remote_path, Path::new(&local_dir), &mut progress).await;

@@ -585,7 +585,6 @@ pub(crate) async fn connect_and_authenticate(
     Ok(session)
 }
 
-
 async fn run_ssh_session(
     app: &AppHandle,
     db: &Arc<StdMutex<Database>>,
