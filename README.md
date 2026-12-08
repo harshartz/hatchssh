@@ -71,12 +71,13 @@ You can also find the version in the app under **Settings**.
 - **Session sidebar** with search and favorites. One click connects using saved credentials.
 - **Quick Connect** with `user@host:port`, using a password, an SSH key or ssh-agent. Optionally save the session.
 - **Split panes**: up to four independent SSH sessions in 1, 2, 3 or 2×2 layouts. Duplicate any session in one click.
-- **Full-screen mode** (F11) and **light / dark themes**.
+- **Full-screen mode** (F11 or Ctrl+Shift+Enter) and **light / dark themes**.
+- **Live server monitor**: CPU, memory, swap, load, network throughput, disk usage and top processes for the focused session, read from `/proc` over the existing connection (Linux servers, nothing to install).
 - **Secure credential storage**: passwords and keys go to the OS keyring (Secret Service, macOS Keychain, Windows Credential Manager) or an Argon2id + AES-256-GCM encrypted vault. Nothing is stored in plain text.
 - **Host-key verification** against known hosts, with a clear warning when a key changes.
 - Encrypted backup and restore, a command library and snippets.
 
-**Planned:** remote SFTP browsing and transfers, live port forwarding, in-app key generation, server monitoring.
+**Planned:** remote SFTP browsing and transfers, live port forwarding, in-app key generation.
 
 ### Keyboard shortcuts
 
@@ -87,7 +88,8 @@ You can also find the version in the app under **Settings**.
 | `Ctrl+Shift+W` | Close the focused session |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session |
 | `Ctrl+Alt+Arrow` | Move focus between panes |
-| `F11` | Full screen |
+| `F11` / `Ctrl+Shift+Enter` | Full screen |
+| `Ctrl+Shift+M` | Toggle the server monitor |
 
 ## Build from source
 

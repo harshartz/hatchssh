@@ -9,6 +9,7 @@ import type {
   LocalDirectoryListing,
   LocalFileEntry,
   ServerGroup,
+  ServerStats,
   SessionHistoryRecord,
   SnippetItem,
   SshKeyRecord,
@@ -133,6 +134,7 @@ export const api = {
     safeInvoke<void>("resize_terminal", { sessionId, cols, rows }),
   closeSshSession: (sessionId: string) =>
     safeInvoke<void>("close_ssh_session", { sessionId }),
+  getServerStats: (sessionId: string) => safeInvoke<ServerStats>("get_server_stats", { sessionId }),
   resolveHostKeyPrompt: (requestId: string, trust: boolean) =>
     safeInvoke<void>("resolve_host_key_prompt", { requestId, trust }),
 };

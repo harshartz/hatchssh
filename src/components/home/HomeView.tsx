@@ -56,7 +56,8 @@ export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }
 
         <p className="mt-8 text-center text-[12px] text-nex-muted/80">
           <kbd className="font-mono">Ctrl+Shift+T</kbd> quick connect ·{" "}
-          <kbd className="font-mono">F11</kbd> full screen
+          <kbd className="font-mono">F11</kbd> or{" "}
+          <kbd className="font-mono">Ctrl+Shift+Enter</kbd> full screen
         </p>
       </div>
     </div>

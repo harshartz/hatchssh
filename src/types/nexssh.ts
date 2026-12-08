@@ -275,3 +275,40 @@ export interface AppSettings {
   /** Selecting terminal text copies it; right-click pastes. */
   terminalCopyOnSelect: boolean;
 }
+
+export interface DiskUsage {
+  filesystem: string;
+  mount: string;
+  totalKb: number;
+  usedKb: number;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  user: string;
+  /** `ps` %CPU: averaged over the process lifetime. */
+  cpu: number;
+  mem: number;
+  command: string;
+}
+
+/** One raw sample from `get_server_stats`; counters are cumulative. */
+export interface ServerStats {
+  hostname: string;
+  kernel: string;
+  os: string;
+  uptimeSecs: number;
+  cpuCount: number;
+  cpuTotal: number;
+  cpuIdle: number;
+  load: [number, number, number];
+  memTotalKb: number;
+  memAvailableKb: number;
+  swapTotalKb: number;
+  swapFreeKb: number;
+  netRxBytes: number;
+  netTxBytes: number;
+  disks: DiskUsage[];
+  processes: ProcessInfo[];
+  sampledAtMs: number;
+}

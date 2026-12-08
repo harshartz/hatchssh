@@ -9,6 +9,7 @@ import { ConnectionModal } from "@/components/connections/ConnectionModal";
 import { QuickConnectModal } from "@/components/connections/QuickConnectModal";
 import type { QuickConnectSaveOptions } from "@/components/connections/QuickConnectForm";
 import { TerminalWorkspace } from "@/components/terminal/TerminalWorkspace";
+import { MonitorPanel } from "@/components/terminal/MonitorPanel";
 import { ConfirmHost, confirmDialog } from "@/components/common/ConfirmDialog";
 import { HostKeyModal } from "@/components/security/HostKeyModal";
 import { MasterPasswordModal } from "@/components/security/MasterPasswordModal";
@@ -53,6 +54,15 @@ import type {
 } from "@/types/nexssh";
 
 const THEME_STORAGE_KEY = "nexssh.theme";
+const MONITOR_STORAGE_KEY = "nexssh.monitorOpen";
+
+function initialMonitorOpen(): boolean {
+  try {
+    return localStorage.getItem(MONITOR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function initialTheme(): "dark" | "light" {
   try {
@@ -106,6 +116,7 @@ export function App() {
   // Pane a Quick Connect opened from an empty pane should land in.
   const [quickConnectPane, setQuickConnectPane] = useState<number | undefined>(undefined);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [monitorOpen, setMonitorOpen] = useState(initialMonitorOpen);
   // Quick-connect credentials stay in memory only, so an unsaved tab can reconnect.
   const quickPayloads = useRef(new Map<string, QuickConnectPayload>());
 
@@ -194,6 +205,14 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(MONITOR_STORAGE_KEY, monitorOpen ? "1" : "0");
+    } catch {
+      // Storage unavailable; the panel just won't reopen next launch.
+    }
+  }, [monitorOpen]);
+
   const toggleFullscreen = useCallback(async () => {
     const next = !isFullscreen;
     setIsFullscreen(next);
@@ -212,9 +231,13 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F11") {
+      // Ctrl+Shift+Enter is a fallback for keyboards whose F-row sends media keys.
+      if (e.key === "F11" || (e.ctrlKey && e.shiftKey && e.key === "Enter")) {
         e.preventDefault();
         void toggleFullscreen();
+      } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "M") {
+        e.preventDefault();
+        setMonitorOpen((open) => !open);
       } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "T") {
         e.preventDefault();
         openQuickConnect();
@@ -492,6 +515,7 @@ export function App() {
     !vaultStatus.unlocked;
 
   const terminalVisible = section === "terminal" && tabs.length > 0;
+  const monitorTab = tabs.find((t) => t.sessionId === activeTabId) ?? null;
 
   return (
     <div className="flex h-screen w-screen bg-nex-bg text-nex-text">
@@ -523,6 +547,8 @@ export function App() {
           layout={paneState.layout}
           theme={theme}
           isFullscreen={isFullscreen}
+          monitorOpen={monitorOpen}
+          onToggleMonitor={() => setMonitorOpen((open) => !open)}
           onHome={() => setSection("home")}
           onSelectTab={selectTab}
           onCloseTab={(id) => void requestCloseTab(id)}
@@ -547,153 +573,158 @@ export function App() {
           </div>
         )}
 
-        <main className="relative min-h-0 flex-1 overflow-hidden">
-          {/* Terminals stay mounted underneath other views so sessions keep streaming. */}
-          {tabs.length > 0 && (
-            <div className={terminalVisible ? "h-full animate-fade-in" : "hidden"}>
-              <TerminalWorkspace
-                tabs={tabs}
-                paneState={paneState}
-                connections={connections}
-                theme={theme}
-                visible={terminalVisible}
-                fontFamily={settings.terminalFontFamily}
-                fontSize={settings.terminalFontSize}
-                scrollback={settings.terminalScrollback}
-                copyOnSelect={settings.terminalCopyOnSelect}
-                onFocusPane={handleFocusPane}
-                onSelectTab={selectTab}
-                onShowInPane={handleShowInPane}
-                onConnectInPane={(profile, slot) => void handleConnect(profile, { forceNew: true, pane: slot })}
-                onQuickConnectInPane={(slot) => openQuickConnect(slot)}
-                onDuplicateTab={(id) => void handleDuplicateTab(id)}
-                onCloseTab={(id) => void requestCloseTab(id)}
-                onTabStatusChange={handleTabStatusChange}
-              />
-            </div>
-          )}
-
-          {!terminalVisible && (
-            // Keyed by section so each view switch replays the enter animation.
-            <div key={section === "terminal" ? "home" : section} className="h-full animate-view-in">
-              {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
-                <HomeView
+        <div className="flex min-h-0 flex-1">
+          <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            {/* Terminals stay mounted underneath other views so sessions keep streaming. */}
+            {tabs.length > 0 && (
+              <div className={terminalVisible ? "h-full animate-fade-in" : "hidden"}>
+                <TerminalWorkspace
+                  tabs={tabs}
+                  paneState={paneState}
                   connections={connections}
-                  defaultPort={settings.defaultSshPort}
-                  onConnect={(p) => void handleConnect(p)}
-                  onQuickConnect={handleQuickConnect}
+                  theme={theme}
+                  visible={terminalVisible}
+                  fontFamily={settings.terminalFontFamily}
+                  fontSize={settings.terminalFontSize}
+                  scrollback={settings.terminalScrollback}
+                  copyOnSelect={settings.terminalCopyOnSelect}
+                  onFocusPane={handleFocusPane}
+                  onSelectTab={selectTab}
+                  onShowInPane={handleShowInPane}
+                  onConnectInPane={(profile, slot) => void handleConnect(profile, { forceNew: true, pane: slot })}
+                  onQuickConnectInPane={(slot) => openQuickConnect(slot)}
+                  onDuplicateTab={(id) => void handleDuplicateTab(id)}
+                  onCloseTab={(id) => void requestCloseTab(id)}
+                  onTabStatusChange={handleTabStatusChange}
                 />
-              )}
+              </div>
+            )}
 
-              {section === "keys" && (
-                <SshKeysView
-                  keys={sshKeys}
-                  onSaveKey={async (payload) => {
-                    await api.saveSshKey(payload);
-                    await loadWorkspace();
-                  }}
-                  onDeleteKey={async (id) => {
-                    await api.deleteSshKey(id);
-                    await loadWorkspace();
-                  }}
-                />
-              )}
+            {!terminalVisible && (
+              // Keyed by section so each view switch replays the enter animation.
+              <div key={section === "terminal" ? "home" : section} className="h-full animate-view-in">
+                {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
+                  <HomeView
+                    connections={connections}
+                    defaultPort={settings.defaultSshPort}
+                    onConnect={(p) => void handleConnect(p)}
+                    onQuickConnect={handleQuickConnect}
+                  />
+                )}
 
-              {section === "sftp" && <SftpView connections={connections} transfers={transfers} />}
+                {section === "keys" && (
+                  <SshKeysView
+                    keys={sshKeys}
+                    onSaveKey={async (payload) => {
+                      await api.saveSshKey(payload);
+                      await loadWorkspace();
+                    }}
+                    onDeleteKey={async (id) => {
+                      await api.deleteSshKey(id);
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
 
-              {section === "tunnels" && (
-                <TunnelsView
-                  tunnels={tunnels}
-                  connections={connections}
-                  onSaveTunnel={async (payload) => {
-                    await api.saveTunnel(payload);
-                    await loadWorkspace();
-                  }}
-                  onDeleteTunnel={async (id) => {
-                    await api.deleteTunnel(id);
-                    await loadWorkspace();
-                  }}
-                />
-              )}
+                {section === "sftp" && <SftpView connections={connections} transfers={transfers} />}
 
-              {section === "commands" && (
-                <CommandsView
-                  commands={commands}
-                  onSaveCommand={async (payload) => {
-                    await api.saveCommand(payload);
-                    await loadWorkspace();
-                  }}
-                  onToggleFavorite={async (id) => {
-                    await api.toggleCommandFavorite(id);
-                    await loadWorkspace();
-                  }}
-                  onDeleteCommand={async (id) => {
-                    await api.deleteCommand(id);
-                    await loadWorkspace();
-                  }}
-                />
-              )}
+                {section === "tunnels" && (
+                  <TunnelsView
+                    tunnels={tunnels}
+                    connections={connections}
+                    onSaveTunnel={async (payload) => {
+                      await api.saveTunnel(payload);
+                      await loadWorkspace();
+                    }}
+                    onDeleteTunnel={async (id) => {
+                      await api.deleteTunnel(id);
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
 
-              {section === "snippets" && (
-                <SnippetsView
-                  snippets={snippets}
-                  onSaveSnippet={async (payload) => {
-                    await api.saveSnippet(payload);
-                    await loadWorkspace();
-                  }}
-                  onDeleteSnippet={async (id) => {
-                    await api.deleteSnippet(id);
-                    await loadWorkspace();
-                  }}
-                />
-              )}
+                {section === "commands" && (
+                  <CommandsView
+                    commands={commands}
+                    onSaveCommand={async (payload) => {
+                      await api.saveCommand(payload);
+                      await loadWorkspace();
+                    }}
+                    onToggleFavorite={async (id) => {
+                      await api.toggleCommandFavorite(id);
+                      await loadWorkspace();
+                    }}
+                    onDeleteCommand={async (id) => {
+                      await api.deleteCommand(id);
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
 
-              {section === "history" && (
-                <HistoryView
-                  history={history}
-                  onClearHistory={async () => {
-                    await api.clearHistory();
-                    await loadWorkspace();
-                  }}
-                />
-              )}
+                {section === "snippets" && (
+                  <SnippetsView
+                    snippets={snippets}
+                    onSaveSnippet={async (payload) => {
+                      await api.saveSnippet(payload);
+                      await loadWorkspace();
+                    }}
+                    onDeleteSnippet={async (id) => {
+                      await api.deleteSnippet(id);
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
 
-              {section === "settings" && (
-                <SettingsView
-                  settings={settings}
-                  vaultStatus={vaultStatus}
-                  knownHosts={knownHosts}
-                  onSave={async (next) => {
-                    if (isTauriRuntime()) {
-                      const saved = await api.updateSettings(next);
-                      setSettings(saved);
-                    } else {
-                      setSettings(next);
-                    }
-                  }}
-                  onUnlockVault={async (pw) => {
-                    const status = await api.unlockVault(pw);
-                    setVaultStatus(status);
-                  }}
-                  onLockVault={async () => {
-                    const status = await api.lockVault();
-                    setVaultStatus(status);
-                  }}
-                  onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
-                  onImportBackup={async (path, pw) => {
-                    const count = await api.importEncryptedBackup(path, pw);
-                    await loadWorkspace();
-                    return count;
-                  }}
-                  onDeleteKnownHost={async (id) => {
-                    await api.deleteKnownHost(id);
-                    await loadWorkspace();
-                  }}
-                />
-              )}
-            </div>
+                {section === "history" && (
+                  <HistoryView
+                    history={history}
+                    onClearHistory={async () => {
+                      await api.clearHistory();
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
+
+                {section === "settings" && (
+                  <SettingsView
+                    settings={settings}
+                    vaultStatus={vaultStatus}
+                    knownHosts={knownHosts}
+                    onSave={async (next) => {
+                      if (isTauriRuntime()) {
+                        const saved = await api.updateSettings(next);
+                        setSettings(saved);
+                      } else {
+                        setSettings(next);
+                      }
+                    }}
+                    onUnlockVault={async (pw) => {
+                      const status = await api.unlockVault(pw);
+                      setVaultStatus(status);
+                    }}
+                    onLockVault={async () => {
+                      const status = await api.lockVault();
+                      setVaultStatus(status);
+                    }}
+                    onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
+                    onImportBackup={async (path, pw) => {
+                      const count = await api.importEncryptedBackup(path, pw);
+                      await loadWorkspace();
+                      return count;
+                    }}
+                    onDeleteKnownHost={async (id) => {
+                      await api.deleteKnownHost(id);
+                      await loadWorkspace();
+                    }}
+                  />
+                )}
+              </div>
+            )}
+          </main>
+          {terminalVisible && monitorOpen && (
+            <MonitorPanel tab={monitorTab} onClose={() => setMonitorOpen(false)} />
           )}
-        </main>
+        </div>
       </div>
 
       {modalOpen && (

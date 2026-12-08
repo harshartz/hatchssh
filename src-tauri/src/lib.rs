@@ -3,6 +3,7 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod local_fs;
+pub mod monitor;
 pub mod secrets;
 pub mod sftp;
 pub mod ssh_config;
@@ -91,6 +92,7 @@ pub fn run() {
             commands::resize_terminal,
             commands::close_ssh_session,
             commands::resolve_host_key_prompt,
+            commands::get_server_stats,
             commands::sftp_list_directory,
             commands::sftp_create_directory,
             commands::sftp_rename,

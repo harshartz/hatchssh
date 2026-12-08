@@ -22,6 +22,7 @@ use crate::local_fs::{
     list_local_directory as fs_list_dir, rename_local_entry as fs_rename, LocalDirectoryListing,
     LocalFileEntry,
 };
+use crate::monitor::{self, ServerStats};
 use crate::secrets::{
     decrypt_backup_bundle, delete_keyring_secret, encrypt_backup_bundle, get_keyring_secret,
     store_keyring_secret, write_private_file, VaultState, VaultStatus,
@@ -820,6 +821,16 @@ pub async fn close_ssh_session(state: State<'_, AppState>, session_id: String) -
         let _ = db.finish_session_record(&session_id, "closed");
     }
     Ok(())
+}
+
+/// Sample live resource usage of the server behind a connected terminal session.
+#[tauri::command]
+pub async fn get_server_stats(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<ServerStats> {
+    let handle = state.ssh.session_handle(&session_id).await?;
+    monitor::sample(&handle).await
 }
 
 #[tauri::command]

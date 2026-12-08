@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
+  Activity,
   Columns2,
   Copy,
   Grid2x2,
@@ -39,6 +40,8 @@ interface HeaderProps {
   layout: PaneLayout;
   theme: "dark" | "light";
   isFullscreen: boolean;
+  monitorOpen: boolean;
+  onToggleMonitor: () => void;
   onHome: () => void;
   onSelectTab: (sessionId: string) => void;
   onCloseTab: (sessionId: string) => void;
@@ -62,6 +65,8 @@ export function Header({
   layout,
   theme,
   isFullscreen,
+  monitorOpen,
+  onToggleMonitor,
   onHome,
   onSelectTab,
   onCloseTab,
@@ -207,6 +212,16 @@ export function Header({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={onToggleMonitor}
+              aria-label={monitorOpen ? "Hide server monitor" : "Show server monitor"}
+              aria-pressed={monitorOpen}
+              title="Server monitor (Ctrl+Shift+M)"
+              className={`${iconBtn} ml-1 ${monitorOpen ? "bg-nex-card text-nex-primary" : ""}`}
+            >
+              <Activity className="h-4 w-4" />
+            </button>
             <span className="mx-1 h-4 w-px bg-nex-border" />
           </>
         )}
@@ -223,7 +238,7 @@ export function Header({
           type="button"
           onClick={onToggleFullscreen}
           aria-label={isFullscreen ? "Exit full screen" : "Enter full screen"}
-          title={isFullscreen ? "Exit full screen (F11)" : "Full screen (F11)"}
+          title={isFullscreen ? "Exit full screen (F11 / Ctrl+Shift+Enter)" : "Full screen (F11 / Ctrl+Shift+Enter)"}
           className={iconBtn}
         >
           {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}

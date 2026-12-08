@@ -76,7 +76,7 @@ struct PendingHostKeyPrompt {
     sender: oneshot::Sender<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ActiveSessionMeta {
     pub session_id: String,
     pub connection_id: String,
@@ -88,6 +88,8 @@ pub struct ActiveSessionMeta {
     pub pending_output: Vec<String>,
     pub pending_output_bytes: usize,
     cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
+    /// The authenticated connection, shared so side channels (monitoring) can reuse it.
+    handle: Option<Arc<client::Handle<NexsshClientHandler>>>,
 }
 
 /// Coordinates active SSH session state, tunnel state, and async host-key verification prompts.
@@ -126,6 +128,7 @@ impl SessionManager {
                 pending_output: Vec::new(),
                 pending_output_bytes: 0,
                 cmd_tx: None,
+                handle: None,
             },
         );
     }
@@ -149,6 +152,7 @@ impl SessionManager {
                 pending_output: Vec::new(),
                 pending_output_bytes: 0,
                 cmd_tx: Some(cmd_tx),
+                handle: None,
             },
         );
     }
@@ -161,6 +165,32 @@ impl SessionManager {
             }
         }
         removed
+    }
+
+    async fn set_session_handle(
+        &self,
+        session_id: &str,
+        handle: Arc<client::Handle<NexsshClientHandler>>,
+    ) {
+        if let Some(meta) = self.active_sessions.write().await.get_mut(session_id) {
+            meta.handle = Some(handle);
+        }
+    }
+
+    /// The live SSH connection behind a terminal session, for opening extra channels.
+    pub(crate) async fn session_handle(
+        &self,
+        session_id: &str,
+    ) -> AppResult<Arc<client::Handle<NexsshClientHandler>>> {
+        let sessions = self.active_sessions.read().await;
+        let meta = sessions
+            .get(session_id)
+            .ok_or_else(|| AppError::NotFound(format!("SSH session {session_id}")))?;
+        meta.handle
+            .as_ref()
+            .filter(|h| !h.is_closed())
+            .map(Arc::clone)
+            .ok_or_else(|| AppError::Ssh("Session is not connected.".into()))
     }
 
     pub async fn send_input(&self, session_id: &str, data: Vec<u8>) -> AppResult<()> {
@@ -277,6 +307,7 @@ impl SessionManager {
             meta.error_message = error_message.clone();
             if clear_sender {
                 meta.cmd_tx = None;
+                meta.handle = None;
             }
             meta.attached
         };
@@ -594,7 +625,9 @@ async fn run_ssh_session(
     credentials: AuthCredentials,
     mut cmd_rx: mpsc::UnboundedReceiver<SessionCommand>,
 ) -> AppResult<()> {
-    let session = connect_and_authenticate(app, db, ssh, profile, credentials).await?;
+    let session = Arc::new(connect_and_authenticate(app, db, ssh, profile, credentials).await?);
+    ssh.set_session_handle(session_id, Arc::clone(&session))
+        .await;
 
     let mut channel = session
         .channel_open_session()

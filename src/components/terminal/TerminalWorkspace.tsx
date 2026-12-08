@@ -189,6 +189,8 @@ function XTermPane({
         requestAnimationFrame(() => searchInputRef.current?.select());
         return false;
       }
+      // App-level shortcuts (full screen, monitor) are handled in App; keep them out of the shell.
+      if (e.ctrlKey && e.shiftKey && (e.key === "Enter" || e.key.toUpperCase() === "M")) return false;
       return true;
     });
 
