@@ -1,18 +1,18 @@
 //! Command-line entry points that run without opening the GUI:
-//! `nexssh --version`, `nexssh check-update`, `nexssh update`, `nexssh --help`.
+//! `hatchssh --version`, `hatchssh check-update`, `hatchssh update`, `hatchssh --help`.
 
 use std::process::Command;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// GitHub `owner/repo` that publishes releases. Baked in at build time by the
-/// release workflow (`NEXSSH_REPO=${{ github.repository }}`).
+/// release workflow (`HATCH_REPO=${{ github.repository }}`).
 pub fn release_repo() -> Option<&'static str> {
-    option_env!("NEXSSH_REPO").filter(|r| r.contains('/'))
+    option_env!("HATCH_REPO").filter(|r| r.contains('/'))
 }
 
 fn commit() -> Option<&'static str> {
-    option_env!("NEXSSH_GIT_SHA").filter(|s| !s.is_empty())
+    option_env!("HATCH_GIT_SHA").filter(|s| !s.is_empty())
 }
 
 /// Build a command for an external tool (curl, bash, powershell).
@@ -74,11 +74,11 @@ pub fn handle_args(args: &[String]) -> CliOutcome {
             CliOutcome::Exit(match check_update() {
                 Ok(Some(latest)) => {
                     println!("Update available: {VERSION} -> {latest}");
-                    println!("Run `nexssh update` to install it.");
+                    println!("Run `hatchssh update` to install it.");
                     0
                 }
                 Ok(None) => {
-                    println!("NEXSSH {VERSION} is up to date.");
+                    println!("Hatch {VERSION} is up to date.");
                     0
                 }
                 Err(e) => {
@@ -98,15 +98,18 @@ pub fn handle_args(args: &[String]) -> CliOutcome {
 pub fn version_line() -> String {
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     match commit() {
-        Some(sha) => format!("nexssh {VERSION} ({} {platform})", &sha[..sha.len().min(7)]),
-        None => format!("nexssh {VERSION} ({platform})"),
+        Some(sha) => format!(
+            "hatchssh {VERSION} ({} {platform})",
+            &sha[..sha.len().min(7)]
+        ),
+        None => format!("hatchssh {VERSION} ({platform})"),
     }
 }
 
 fn print_help() {
     println!(
-        "NEXSSH {VERSION} - One Gateway. All Your Servers.\n\n\
-         Usage: nexssh [COMMAND]\n\n\
+        "Hatch {VERSION} - One Gateway. All Your Servers.\n\n\
+         Usage: hatchssh [COMMAND]\n\n\
          Commands:\n  \
            (none)          Launch the desktop app\n  \
            --version, -V   Print the installed version\n  \
@@ -164,7 +167,7 @@ fn latest_release_tag() -> Result<String, String> {
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
-            &format!("User-Agent: nexssh/{VERSION}"),
+            &format!("User-Agent: hatchssh/{VERSION}"),
             &format!("https://api.github.com/repos/{repo}/releases/latest"),
         ])
         .output()
@@ -192,11 +195,11 @@ fn run_update(force: bool) -> i32 {
         match check_update() {
             Ok(None) => {
                 println!(
-                    "NEXSSH {VERSION} is already the latest version. Use --force to reinstall."
+                    "Hatch {VERSION} is already the latest version. Use --force to reinstall."
                 );
                 return 0;
             }
-            Ok(Some(latest)) => println!("Updating NEXSSH {VERSION} -> {latest}..."),
+            Ok(Some(latest)) => println!("Updating Hatch {VERSION} -> {latest}..."),
             Err(e) => {
                 eprintln!("error: {e}");
                 return 1;
@@ -206,7 +209,7 @@ fn run_update(force: bool) -> i32 {
 
     let base = format!("https://github.com/{repo}/releases/latest/download");
     let status = if cfg!(windows) {
-        // The installer must replace nexssh.exe, which is locked while this process runs,
+        // The installer must replace hatchssh.exe, which is locked while this process runs,
         // so hand off to a separate PowerShell window and exit immediately.
         let script = format!("irm {base}/install.ps1 | iex");
         system_command("powershell")
@@ -266,16 +269,16 @@ mod tests {
 
     #[test]
     fn non_cli_args_launch_gui() {
-        let args = vec!["nexssh".to_string(), "/some/file".to_string()];
+        let args = vec!["hatchssh".to_string(), "/some/file".to_string()];
         assert!(matches!(handle_args(&args), CliOutcome::LaunchGui));
         assert!(matches!(
-            handle_args(&["nexssh".into()]),
+            handle_args(&["hatchssh".into()]),
             CliOutcome::LaunchGui
         ));
     }
 
     #[test]
     fn version_line_contains_version() {
-        assert!(version_line().starts_with(&format!("nexssh {VERSION}")));
+        assert!(version_line().starts_with(&format!("hatchssh {VERSION}")));
     }
 }

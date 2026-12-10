@@ -1,6 +1,6 @@
-# Contributing to NEXSSH
+# Contributing to Hatch
 
-Thank you for contributing to NEXSSH!
+Thank you for contributing to Hatch!
 
 ## Development Workflow
 1. Fork the repository and create a branch from `main`.

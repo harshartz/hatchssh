@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a bug in NEXSSH
+about: Report a bug in Hatch
 labels: bug
 ---
 
@@ -14,7 +14,7 @@ A clear description of what happened.
 
 ## Environment
 - Ubuntu version:
-- NEXSSH version / install type (DEB / AppImage / source):
+- Hatch version / install type (DEB / AppImage / source):
 - Desktop environment (GNOME / KDE / etc.):
 
 ## Logs / Screenshots

@@ -37,7 +37,7 @@ describe("parseHostInput", () => {
   });
 });
 
-describe("NEXSSH Application Shell", () => {
+describe("Hatch Application Shell", () => {
   it("renders the session sidebar and home quick-connect screen", () => {
     render(<App />);
     expect(screen.getByRole("searchbox", { name: "Search sessions" })).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe("NEXSSH Application Shell", () => {
   it("validates MasterPasswordModal empty submission", () => {
     const onUnlock = vi.fn().mockResolvedValue(undefined);
     render(<MasterPasswordModal onUnlock={onUnlock} />);
-    fireEvent.click(screen.getByRole("button", { name: /Unlock NEXSSH/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Unlock Hatch/i }));
     expect(screen.getByText("Master password is required.")).toBeInTheDocument();
     expect(onUnlock).not.toHaveBeenCalled();
   });

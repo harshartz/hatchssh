@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" fill="none">
+  <rect width="640" height="160" rx="20" fill="#0B1020"/>
+
+  <!-- Icon Emblem -->
+  <g transform="translate(24, 16) scale(0.25)">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="#10182B" stroke="#1E293B" stroke-width="8"/>
+    <g transform="translate(0, 8)">
+      <!-- Hatch body -->
+      <rect x="128" y="176" width="256" height="208" rx="44" fill="#151F35" stroke="#5865F2" stroke-width="28"/>
+      <!-- Lid, hinged on the left and swung open -->
+      <rect x="110" y="146" width="288" height="40" rx="20" fill="#00C2FF" transform="rotate(-13 130 166)"/>
+      <!-- Terminal prompt -->
+      <path d="M194 244l46 38-46 38" stroke="#F8FAFC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M262 320h56" stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="176" y="90" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="64" font-weight="800" letter-spacing="1" fill="#F8FAFC">Hatch</text>
+  <text x="178" y="122" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="18" font-weight="500" letter-spacing="1.5" fill="#94A3B8">ONE GATEWAY. ALL YOUR SERVERS.</text>
+</svg>

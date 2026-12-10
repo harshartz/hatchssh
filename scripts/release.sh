@@ -18,7 +18,7 @@ sed -i.bak -E "0,/^version = \".*\"/s//version = \"$NEW\"/" src-tauri/Cargo.toml
 
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock
 git commit -m "release: v$NEW"
-git tag -a "v$NEW" -m "NEXSSH v$NEW"
+git tag -a "v$NEW" -m "Hatch v$NEW"
 
 echo "Tagged v$NEW. Publish it with:"
 echo "  git push origin HEAD --follow-tags"

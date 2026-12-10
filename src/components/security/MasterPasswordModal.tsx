@@ -39,7 +39,7 @@ export function MasterPasswordModal({ onUnlock }: MasterPasswordModalProps) {
             <Lock className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-nex-text">NEXSSH Vault Locked</h2>
+            <h2 className="text-base font-bold text-nex-text">Hatch Vault Locked</h2>
             <p className="text-xs text-nex-muted">
               Enter your master password to decrypt locally stored SSH credentials.
             </p>
@@ -72,7 +72,7 @@ export function MasterPasswordModal({ onUnlock }: MasterPasswordModalProps) {
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-nex-primary px-4 py-2.5 text-xs font-semibold text-white hover:bg-nex-primary/90 disabled:opacity-50"
         >
           <ShieldCheck className="h-4 w-4" />
-          {submitting ? "Decrypting Vault..." : "Unlock NEXSSH"}
+          {submitting ? "Decrypting Vault..." : "Unlock Hatch"}
         </button>
       </form>
     </div>

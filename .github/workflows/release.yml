@@ -54,15 +54,15 @@ jobs:
             args: --bundles nsis
     runs-on: ${{ matrix.os }}
     env:
-      NEXSSH_REPO: ${{ github.repository }}   # baked into `nexssh check-update` / `nexssh update`
+      HATCH_REPO: ${{ github.repository }}   # baked into `hatchssh check-update` / `hatchssh update`
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
 
-      - name: Record commit for `nexssh --version`
+      - name: Record commit for `hatchssh --version`
         shell: bash
-        run: echo "NEXSSH_GIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        run: echo "HATCH_GIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -99,14 +99,14 @@ jobs:
           case "${{ matrix.name }}" in
             linux-*)
               arch="${{ matrix.name }}"; arch="${arch#linux-}"
-              cp $B/deb/*.deb             "out/nexssh-linux-$arch.deb"
-              cp $B/rpm/*.rpm             "out/nexssh-linux-$arch.rpm"
-              cp $B/appimage/*.AppImage   "out/nexssh-linux-$arch.AppImage" ;;
+              cp $B/deb/*.deb             "out/hatch-linux-$arch.deb"
+              cp $B/rpm/*.rpm             "out/hatch-linux-$arch.rpm"
+              cp $B/appimage/*.AppImage   "out/hatch-linux-$arch.AppImage" ;;
             macos-universal)
-              tar -czf out/nexssh-macos-universal.app.tar.gz \
-                -C src-tauri/target/universal-apple-darwin/release/bundle/macos NEXSSH.app ;;
+              tar -czf out/hatch-macos-universal.app.tar.gz \
+                -C src-tauri/target/universal-apple-darwin/release/bundle/macos Hatch.app ;;
             windows-x64)
-              cp $B/nsis/*-setup.exe      out/nexssh-windows-x64-setup.exe ;;
+              cp $B/nsis/*-setup.exe      out/hatch-windows-x64-setup.exe ;;
           esac
           ls -la out
 
@@ -141,7 +141,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          name: NEXSSH ${{ env.TAG }}
+          name: Hatch ${{ env.TAG }}
           prerelease: ${{ contains(env.TAG, '-') }}
           generate_release_notes: true
           files: release/*
@@ -158,4 +158,6 @@ jobs:
             irm https://github.com/${{ github.repository }}/releases/latest/download/install.ps1 | iex
             ```
 
-            Then run `nexssh --version`. Update later with `nexssh update`.
+            Then run `hatchssh --version`. Update later with `hatchssh update`.
+
+            Upgrading from NEXSSH? Run `nexssh update` once: it installs Hatch, removes NEXSSH and keeps your sessions.

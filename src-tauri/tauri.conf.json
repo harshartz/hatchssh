@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "NEXSSH",
+  "productName": "Hatch",
   "version": "../package.json",
   "identifier": "io.nexssh.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "NEXSSH \u2014 One Gateway. All Your Servers.",
+        "title": "Hatch \u2014 One Gateway. All Your Servers.",
         "width": 1360,
         "height": 860,
         "minWidth": 960,
@@ -42,15 +42,29 @@
           "libsecret-1-0"
         ],
         "section": "net",
-        "desktopTemplate": null
+        "desktopTemplate": null,
+        "conflicts": [
+          "nexssh"
+        ],
+        "replaces": [
+          "nexssh"
+        ]
       },
       "appimage": {
         "bundleMediaFramework": false
+      },
+      "rpm": {
+        "conflicts": [
+          "nexssh"
+        ],
+        "obsoletes": [
+          "nexssh"
+        ]
       }
     },
     "category": "Utility",
     "shortDescription": "Secure SSH client and remote server manager",
-    "longDescription": "NEXSSH is a modern desktop SSH client, terminal multiplexer, and SFTP manager built with Tauri 2, Rust, React, and SQLite.",
+    "longDescription": "Hatch is a modern desktop SSH client, terminal multiplexer, and SFTP manager built with Tauri 2, Rust, React, and SQLite.",
     "windows": {
       "nsis": {
         "installMode": "currentUser"
@@ -60,5 +74,5 @@
       "minimumSystemVersion": "11.0"
     }
   },
-  "mainBinaryName": "nexssh"
+  "mainBinaryName": "hatchssh"
 }

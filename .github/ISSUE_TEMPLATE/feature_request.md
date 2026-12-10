@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an enhancement for NEXSSH
+about: Suggest an enhancement for Hatch
 labels: enhancement
 ---
 
@@ -8,4 +8,4 @@ labels: enhancement
 Describe the workflow or problem you want solved.
 
 ## Proposed Solution
-Describe how NEXSSH should behave.
+Describe how Hatch should behave.

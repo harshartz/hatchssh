@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Network;Utility;
+Comment=Secure SSH client and remote server manager
+Exec=hatchssh
+StartupWMClass=hatchssh
+Icon=hatchssh
+Name=Hatch
+Terminal=false
+Type=Application

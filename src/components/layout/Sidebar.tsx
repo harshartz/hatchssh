@@ -1,6 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
+  ChevronRight,
+  FolderInput,
+  FolderPlus,
+  Play,
   FileCode2,
   FolderSync,
   History,
@@ -16,10 +20,25 @@ import {
   Zap,
 } from "lucide-react";
 import { Logo } from "./Logo";
-import type { ConnectionProfile, NavSection } from "@/types/nexssh";
+import { ContextMenu, type ContextMenuEntry } from "@/components/common/ContextMenu";
+import { bucketByGroup } from "@/lib/groups";
+import { matchesConnection } from "@/lib/sessions";
+import type { ConnectionProfile, NavSection, ServerGroup } from "@/types/nexssh";
+
+const COLLAPSED_KEY = "nexssh.collapsedGroups";
+
+function loadCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 interface SidebarProps {
   connections: ConnectionProfile[];
+  groups: ServerGroup[];
   /** Connection ids that currently have an open terminal tab. */
   openConnectionIds: Set<string>;
   activeSection: NavSection;
@@ -30,6 +49,10 @@ interface SidebarProps {
   onEdit: (profile: ConnectionProfile) => void;
   onDelete: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onNewGroup: () => void;
+  onEditGroup: (group: ServerGroup) => void;
+  onDeleteGroup: (group: ServerGroup) => void;
+  onMoveToGroup: (profile: ConnectionProfile, groupId: string | null) => void;
 }
 
 const TOOLS: { id: NavSection; label: string; icon: LucideIcon }[] = [
@@ -42,17 +65,9 @@ const TOOLS: { id: NavSection; label: string; icon: LucideIcon }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-function matches(c: ConnectionProfile, q: string) {
-  return (
-    c.name.toLowerCase().includes(q) ||
-    c.host.toLowerCase().includes(q) ||
-    c.username.toLowerCase().includes(q) ||
-    c.tags.some((t) => t.toLowerCase().includes(q))
-  );
-}
-
 export function Sidebar({
   connections,
+  groups,
   openConnectionIds,
   activeSection,
   onSelectSection,
@@ -62,19 +77,95 @@ export function Sidebar({
   onEdit,
   onDelete,
   onToggleFavorite,
+  onNewGroup,
+  onEditGroup,
+  onDeleteGroup,
+  onMoveToGroup,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuEntry[] } | null>(null);
 
-  const { favorites, others } = useMemo(() => {
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    } catch {
+      // Storage unavailable: collapse state just won't persist.
+    }
+  }, [collapsed]);
+
+  const searching = query.trim() !== "";
+
+  const { favorites, buckets, ungrouped, matchCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = (q ? connections.filter((c) => matches(c, q)) : connections)
+    const list = (q ? connections.filter((c) => matchesConnection(c, q)) : connections)
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name));
+    const split = bucketByGroup(groups, list);
     return {
       favorites: list.filter((c) => c.isFavorite),
-      others: list.filter((c) => !c.isFavorite),
+      // While searching, hide groups with no hits so results stay compact.
+      buckets: q ? split.buckets.filter((b) => b.connections.length > 0) : split.buckets,
+      ungrouped: split.ungrouped,
+      matchCount: list.length,
     };
-  }, [connections, query]);
+  }, [connections, groups, query]);
+
+  const toggleGroup = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const openItemMenu = (e: React.MouseEvent, c: ConnectionProfile) => {
+    e.preventDefault();
+    const moves: ContextMenuEntry[] = groups
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter((g) => g.id !== c.groupId)
+      .map((g) => ({
+        label: `Move to ${g.name}`,
+        icon: FolderInput,
+        onSelect: () => onMoveToGroup(c, g.id),
+      }));
+    if (c.groupId) {
+      moves.push({ label: "Remove from group", icon: FolderInput, onSelect: () => onMoveToGroup(c, null) });
+    }
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: "Connect", icon: Play, onSelect: () => onConnect(c) },
+        { label: "Edit", icon: Pencil, onSelect: () => onEdit(c) },
+        {
+          label: c.isFavorite ? "Remove from favorites" : "Add to favorites",
+          icon: Star,
+          onSelect: () => onToggleFavorite(c.id),
+        },
+        ...(moves.length ? (["separator", ...moves] as ContextMenuEntry[]) : []),
+        "separator",
+        { label: "New group…", icon: FolderPlus, onSelect: onNewGroup },
+        "separator",
+        { label: "Delete", icon: Trash2, danger: true, onSelect: () => onDelete(c.id) },
+      ],
+    });
+  };
+
+  const openGroupMenu = (e: React.MouseEvent, g: ServerGroup) => {
+    e.preventDefault();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: "Rename / recolor", icon: Pencil, onSelect: () => onEditGroup(g) },
+        { label: "New group…", icon: FolderPlus, onSelect: onNewGroup },
+        "separator",
+        { label: "Delete group", icon: Trash2, danger: true, onSelect: () => onDeleteGroup(g) },
+      ],
+    });
+  };
 
   const renderItem = (c: ConnectionProfile) => {
     const open = openConnectionIds.has(c.id);
@@ -83,6 +174,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => onConnect(c)}
+          onContextMenu={(e) => openItemMenu(e, c)}
           title={`Connect to ${c.username}@${c.host}:${c.port}`}
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-nex-card"
         >
@@ -151,18 +243,29 @@ export function Sidebar({
         >
           <Logo className="h-7 w-7" />
           <span className="text-[16px] font-bold tracking-wide text-nex-text">
-            NEX<span className="text-nex-accent">SSH</span>
+            Hatch
           </span>
         </button>
-        <button
-          type="button"
-          onClick={onNewSession}
-          aria-label="New session"
-          title="New saved session"
-          className="rounded-lg p-1.5 text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onNewGroup}
+            aria-label="New group"
+            title="New group"
+            className="rounded-lg p-1.5 text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
+          >
+            <FolderPlus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onNewSession}
+            aria-label="New session"
+            title="New saved session"
+            className="rounded-lg p-1.5 text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2 px-3">
@@ -194,7 +297,7 @@ export function Sidebar({
             <br />
             Use Quick Connect and tick “Save this session”.
           </p>
-        ) : favorites.length + others.length === 0 ? (
+        ) : matchCount === 0 ? (
           <p className="px-3 py-8 text-center text-xs text-nex-muted">No sessions match “{query}”.</p>
         ) : (
           <>
@@ -204,10 +307,78 @@ export function Sidebar({
                 <ul>{favorites.map(renderItem)}</ul>
               </>
             )}
-            {others.length > 0 && (
+            {buckets.length > 0 && sectionLabel("Groups")}
+            {buckets.map(({ group: g, connections: members }) => {
+              const isOpen = searching || !collapsed.has(g.id);
+              return (
+                <div key={g.id} className="mb-0.5">
+                  <div className="group relative">
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(g.id)}
+                      onContextMenu={(e) => openGroupMenu(e, g)}
+                      aria-expanded={isOpen}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-nex-card"
+                    >
+                      <ChevronRight
+                        className={`h-3.5 w-3.5 shrink-0 text-nex-muted transition-transform ${
+                          isOpen ? "rotate-90" : ""
+                        }`}
+                      />
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                        style={{ backgroundColor: g.color }}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-nex-text">
+                        {g.name}
+                      </span>
+                      <span className="rounded-full bg-nex-card px-1.5 text-[11px] tabular-nums text-nex-muted group-hover:invisible">
+                        {members.length}
+                      </span>
+                    </button>
+                    <div className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md bg-nex-card pl-1 group-focus-within:flex group-hover:flex">
+                      <button
+                        type="button"
+                        onClick={() => onEditGroup(g)}
+                        aria-label={`Edit group ${g.name}`}
+                        className="rounded p-1 text-nex-muted hover:text-nex-text"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteGroup(g)}
+                        aria-label={`Delete group ${g.name}`}
+                        className="rounded p-1 text-nex-muted hover:text-nex-error"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {isOpen && (
+                    <ul
+                      className="ml-[15px] border-l pl-1.5"
+                      style={{ borderColor: `${g.color}55` }}
+                    >
+                      {members.length === 0 ? (
+                        <li className="px-2.5 py-1.5 text-[12px] italic text-nex-muted/80">
+                          Empty — right-click a session to move it here
+                        </li>
+                      ) : (
+                        members.map(renderItem)
+                      )}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+            {ungrouped.length > 0 && (
               <>
-                {sectionLabel(favorites.length > 0 ? "Sessions" : `Sessions · ${others.length}`)}
-                <ul>{others.map(renderItem)}</ul>
+                {sectionLabel(
+                  buckets.length > 0 ? `Ungrouped · ${ungrouped.length}` : `Sessions · ${ungrouped.length}`
+                )}
+                <ul>{ungrouped.map(renderItem)}</ul>
               </>
             )}
           </>
@@ -236,6 +407,7 @@ export function Sidebar({
           </button>
         ))}
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </aside>
   );
 }

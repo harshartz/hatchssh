@@ -1,52 +1,89 @@
-# NEXSSH installer for Windows (PowerShell 5.1+).
+# Hatch installer for Windows (PowerShell 5.1+).
 #
 #   irm https://github.com/__GITHUB_REPO__/releases/latest/download/install.ps1 | iex
 #
 # Options via environment variables (set before running):
-#   $env:NEXSSH_VERSION = "v0.2.0"   # specific release tag (default: latest)
-#   $env:NEXSSH_FORCE = "1"          # reinstall even if up to date
-#   $env:NEXSSH_UNINSTALL = "1"      # remove NEXSSH
+#   $env:HATCH_VERSION = "v0.2.0"   # specific release tag (default: latest)
+#   $env:HATCH_FORCE = "1"          # reinstall even if up to date
+#   $env:HATCH_UNINSTALL = "1"      # remove Hatch
+#
+# Hatch was called NEXSSH before v0.2.0. Installing over an NEXSSH install replaces it;
+# saved sessions and passwords are kept (the app data location did not change).
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"  # Invoke-WebRequest is very slow with the progress bar
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = if ($env:NEXSSH_REPO) { $env:NEXSSH_REPO } else { "__GITHUB_REPO__" }
-$Version = if ($env:NEXSSH_VERSION) { $env:NEXSSH_VERSION } else { "latest" }
-$InstallDir = Join-Path $env:LOCALAPPDATA "NEXSSH"
+# NEXSSH_* names are still read so older docs and scripts keep working.
+function Get-Opt($name, $default) {
+  $v = [Environment]::GetEnvironmentVariable("HATCH_$name")
+  if (-not $v) { $v = [Environment]::GetEnvironmentVariable("NEXSSH_$name") }
+  if ($v) { $v } else { $default }
+}
+
+$Repo = Get-Opt "REPO" "__GITHUB_REPO__"
+$Version = Get-Opt "VERSION" "latest"
+$InstallDir = Join-Path $env:LOCALAPPDATA "Hatch"
 $Receipt = Join-Path $InstallDir "install-receipt.txt"
+$LegacyDir = Join-Path $env:LOCALAPPDATA "NEXSSH"
 
 function Say($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host "error: $msg" -ForegroundColor Red; throw $msg }
 
 # The unrendered placeholder has no "/", so this also catches an unconfigured script.
-if ($Repo -notmatch "/") { Fail "Release repository is not configured; set `$env:NEXSSH_REPO = 'owner/repo'." }
+if ($Repo -notmatch "/") { Fail "Release repository is not configured; set `$env:HATCH_REPO = 'owner/repo'." }
 
 function Add-ToUserPath($dir) {
   $path = [Environment]::GetEnvironmentVariable("Path", "User")
   if (-not (($path -split ";") -contains $dir)) {
     [Environment]::SetEnvironmentVariable("Path", (($path.TrimEnd(";"), $dir) -join ";").TrimStart(";"), "User")
     $env:Path = "$env:Path;$dir"
-    Say "Added $dir to your PATH (open a new terminal to use 'nexssh')"
+    Say "Added $dir to your PATH (open a new terminal to use 'hatchssh')"
   }
 }
 
-function Stop-Nexssh {
-  $running = Get-Process -Name "nexssh" -ErrorAction SilentlyContinue
+function Remove-FromUserPath($dir) {
+  $path = [Environment]::GetEnvironmentVariable("Path", "User")
+  $parts = $path -split ";" | Where-Object { $_ -and ($_.TrimEnd("\") -ne $dir.TrimEnd("\")) }
+  [Environment]::SetEnvironmentVariable("Path", ($parts -join ";"), "User")
+}
+
+function Stop-Hatch {
+  # "nexssh" is the pre-rename process name.
+  $running = Get-Process -Name "hatchssh", "nexssh" -ErrorAction SilentlyContinue
   if ($running) {
-    Write-Host "NEXSSH is running and must be closed to continue. Active SSH sessions will end." -ForegroundColor Yellow
+    Write-Host "Hatch is running and must be closed to continue. Active SSH sessions will end." -ForegroundColor Yellow
     $running | Stop-Process -Force
     Start-Sleep -Seconds 1
   }
 }
 
-if ($env:NEXSSH_UNINSTALL -eq "1") {
+# Removes an NEXSSH (pre-rename) install. Its silent uninstaller leaves app data and
+# saved passwords alone, and Hatch reads the same app data.
+function Remove-Legacy {
+  if (-not (Test-Path $LegacyDir)) { return }
+  Say "Removing the old NEXSSH install"
+  $uninstaller = Join-Path $LegacyDir "uninstall.exe"
+  if (Test-Path $uninstaller) {
+    Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+    # NSIS uninstallers re-launch themselves from %TEMP%; give that copy time to finish.
+    for ($i = 0; $i -lt 20 -and (Test-Path (Join-Path $LegacyDir "nexssh.exe")); $i++) { Start-Sleep -Milliseconds 500 }
+  }
+  Remove-FromUserPath $LegacyDir
+  Remove-Item -Recurse -Force $LegacyDir -ErrorAction SilentlyContinue
+}
+
+if ((Get-Opt "UNINSTALL" "") -eq "1") {
   $uninstaller = Join-Path $InstallDir "uninstall.exe"
-  if (-not (Test-Path $uninstaller)) { Fail "NEXSSH does not appear to be installed in $InstallDir" }
-  Stop-Nexssh
-  Say "Uninstalling NEXSSH"
-  Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
-  Say "NEXSSH uninstalled. Your saved sessions remain in %APPDATA%."
+  if (-not (Test-Path $uninstaller) -and -not (Test-Path $LegacyDir)) { Fail "Hatch does not appear to be installed in $InstallDir" }
+  Stop-Hatch
+  if (Test-Path $uninstaller) {
+    Say "Uninstalling Hatch"
+    Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+    Remove-FromUserPath $InstallDir
+  }
+  Remove-Legacy
+  Say "Hatch uninstalled. Your saved sessions remain in %APPDATA%."
   return
 }
 
@@ -59,19 +96,20 @@ if ($Version -eq "latest") {
   $Version = $Matches[1]
 }
 
-if ((Test-Path $Receipt) -and ((Get-Content $Receipt -Raw).Trim() -eq $Version) -and ($env:NEXSSH_FORCE -ne "1")) {
-  Say "NEXSSH $Version is already installed (set `$env:NEXSSH_FORCE='1' to reinstall)"
+$hasLegacy = Test-Path $LegacyDir
+if ((Test-Path $Receipt) -and ((Get-Content $Receipt -Raw).Trim() -eq $Version) -and -not $hasLegacy -and ((Get-Opt "FORCE" "") -ne "1")) {
+  Say "Hatch $Version is already installed (set `$env:HATCH_FORCE='1' to reinstall)"
   return
 }
 
 # Windows on ARM runs the x64 build through built-in emulation.
-$asset = "nexssh-windows-x64-setup.exe"
+$asset = "hatch-windows-x64-setup.exe"
 $base = "https://github.com/$Repo/releases/download/$Version"
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("nexssh-" + [Guid]::NewGuid())
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("hatch-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 try {
-  Say "Downloading NEXSSH $Version ($asset)"
+  Say "Downloading Hatch $Version ($asset)"
   Invoke-WebRequest -Uri "$base/$asset" -OutFile (Join-Path $tmp $asset) -UseBasicParsing
 
   try {
@@ -86,7 +124,7 @@ try {
     Write-Host "warning: SHA256SUMS.txt not found; skipping checksum verification" -ForegroundColor Yellow
   }
 
-  Stop-Nexssh
+  Stop-Hatch
   Say "Running installer"
   # Tauri's NSIS installer: /S = silent, /D = install directory (must be last).
   $proc = Start-Process -FilePath (Join-Path $tmp $asset) -ArgumentList "/S", "/D=$InstallDir" -Wait -PassThru
@@ -95,10 +133,14 @@ try {
   Add-ToUserPath $InstallDir
   Set-Content -Path $Receipt -Value $Version
 
-  Say "NEXSSH $Version installed."
-  Write-Host "    Version:   nexssh --version"
-  Write-Host "    Start:     nexssh   (or from the Start menu)"
-  Write-Host "    Updates:   nexssh check-update  /  nexssh update"
+  # Only after the new install succeeded, so a failed download never leaves you with nothing.
+  Remove-Legacy
+
+  Say "Hatch $Version installed."
+  if ($hasLegacy) { Say "NEXSSH is now Hatch. The command is now 'hatchssh' (was 'nexssh')." }
+  Write-Host "    Version:   hatchssh --version"
+  Write-Host "    Start:     hatchssh   (or from the Start menu)"
+  Write-Host "    Updates:   hatchssh check-update  /  hatchssh update"
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

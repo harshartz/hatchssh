@@ -86,8 +86,8 @@ export function SettingsView({
       let path: string | null = null;
       if (isTauriRuntime()) {
         path = await saveDialog({
-          defaultPath: "nexssh-backup.nexsshbackup",
-          filters: [{ name: "NEXSSH Encrypted Backup", extensions: ["nexsshbackup"] }],
+          defaultPath: "hatch-backup.nexsshbackup",
+          filters: [{ name: "Hatch Encrypted Backup", extensions: ["nexsshbackup"] }],
         });
       }
       if (!path) return;
@@ -109,7 +109,7 @@ export function SettingsView({
       if (isTauriRuntime()) {
         selected = await openDialog({
           multiple: false,
-          filters: [{ name: "NEXSSH Encrypted Backup", extensions: ["nexsshbackup"] }],
+          filters: [{ name: "Hatch Encrypted Backup", extensions: ["nexsshbackup"] }],
         });
       }
       const path = Array.isArray(selected) ? selected[0] : selected;

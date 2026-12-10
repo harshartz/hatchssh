@@ -526,7 +526,7 @@ pub async fn spawn_ssh_session(
                 ssh.emit_or_buffer_output(
                     &app,
                     &session_id_task,
-                    "\r\n\x1b[33m[NEXSSH]\x1b[0m Session disconnected.\r\n".to_string(),
+                    "\r\n\x1b[33m[Hatch]\x1b[0m Session disconnected.\r\n".to_string(),
                 )
                 .await;
                 ssh.set_session_status(&app, &session_id_task, "disconnected", None, true)

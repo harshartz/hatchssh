@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to NEXSSH will be documented in this file.
+All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
+
+## [Unreleased]
+### Changed
+- Renamed NEXSSH to **Hatch**, with a new logo (a hatch with its lid open and a terminal prompt inside).
+- The command is now `hatchssh` (was `nexssh`); the app installs as `Hatch.app` and in `%LOCALAPPDATA%\Hatch`, and release files are named `hatch-*`. Linux packages are named `hatchssh` (set in `src-tauri/tauri.linux.conf.json`) so they never collide with the Python `hatch` package in Fedora and Debian.
+- Installers replace an existing NEXSSH install: run `nexssh update` once. Saved sessions, keys and passwords are kept, because the app identifier, data directory and keyring service are unchanged.
 
 ## [0.1.0] - Unreleased (Phase 1 Scaffold)
 ### Added

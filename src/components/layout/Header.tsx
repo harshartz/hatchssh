@@ -11,6 +11,7 @@ import {
   Minimize,
   Moon,
   Plus,
+  Radio,
   RefreshCw,
   Rows2,
   Square,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { ContextMenu, type ContextMenuEntry } from "@/components/common/ContextMenu";
 import type { PaneLayout } from "@/lib/paneLayout";
+import type { SessionDragState } from "@/components/terminal/SessionDrag";
 import type { TerminalTab } from "@/types/nexssh";
 
 const LAYOUTS: { id: PaneLayout; label: string; icon: LucideIcon }[] = [
@@ -41,6 +43,8 @@ interface HeaderProps {
   theme: "dark" | "light";
   isFullscreen: boolean;
   monitorOpen: boolean;
+  broadcast: boolean;
+  onToggleBroadcast: () => void;
   onToggleMonitor: () => void;
   onHome: () => void;
   onSelectTab: (sessionId: string) => void;
@@ -51,6 +55,9 @@ interface HeaderProps {
   onLayoutChange: (layout: PaneLayout) => void;
   onToggleTheme: () => void;
   onToggleFullscreen: () => void;
+  /** Session being dragged, if any (for drop indicators). */
+  drag: SessionDragState | null;
+  onTabPointerDown: (e: React.PointerEvent, sessionId: string, label: string) => void;
 }
 
 const iconBtn =
@@ -66,6 +73,8 @@ export function Header({
   theme,
   isFullscreen,
   monitorOpen,
+  broadcast,
+  onToggleBroadcast,
   onToggleMonitor,
   onHome,
   onSelectTab,
@@ -76,7 +85,18 @@ export function Header({
   onLayoutChange,
   onToggleTheme,
   onToggleFullscreen,
+  drag,
+  onTabPointerDown,
 }: HeaderProps) {
+  const insertAt = drag?.target?.kind === "tab" ? drag.target.index : null;
+  const indicator = (side: "left" | "right") => (
+    <span
+      className={`pointer-events-none absolute inset-y-0.5 w-0.5 rounded-full bg-nex-primary shadow-[0_0_6px] shadow-nex-primary ${
+        side === "left" ? "-left-[3px]" : "-right-[3px]"
+      }`}
+      aria-hidden
+    />
+  );
   const [menu, setMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
   const menuTab = menu ? tabs.find((t) => t.sessionId === menu.sessionId) : undefined;
   const menuItems: ContextMenuEntry[] = menuTab
@@ -105,8 +125,12 @@ export function Header({
         <Home className="h-4 w-4" />
       </button>
 
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
-        {tabs.map((tab) => {
+      <div
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
+        role="tablist"
+        data-tab-strip
+      >
+        {tabs.map((tab, index) => {
           const active = terminalVisible && tab.sessionId === activeTabId;
           const slot = panes.indexOf(tab.sessionId);
           const onScreen = terminalVisible && slot !== -1;
@@ -116,16 +140,22 @@ export function Header({
               key={tab.sessionId}
               role="tab"
               aria-selected={active}
+              data-tab-index={index}
+              onPointerDown={(e) => onTabPointerDown(e, tab.sessionId, tab.title)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 setMenu({ x: e.clientX, y: e.clientY, sessionId: tab.sessionId });
               }}
-              className={`group flex shrink-0 animate-tab-in items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition ${
+              className={`group relative flex shrink-0 animate-tab-in items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition ${
+                drag?.sessionId === tab.sessionId ? "opacity-40" : ""
+              } ${
                 active
                   ? "bg-nex-card text-nex-text shadow-sm ring-1 ring-nex-border"
                   : "text-nex-muted hover:bg-nex-card/60 hover:text-nex-text"
               }`}
             >
+              {insertAt === index && indicator("left")}
+              {insertAt === tabs.length && index === tabs.length - 1 && indicator("right")}
               <button
                 type="button"
                 onClick={() => onSelectTab(tab.sessionId)}
@@ -154,6 +184,7 @@ export function Header({
               {failed && (
                 <button
                   type="button"
+                  data-no-drag
                   onClick={() => onReconnectTab(tab.sessionId)}
                   aria-label={`Reconnect ${tab.title}`}
                   title="Reconnect"
@@ -164,6 +195,7 @@ export function Header({
               )}
               <button
                 type="button"
+                data-no-drag
                 onClick={() => onCloseTab(tab.sessionId)}
                 aria-label={`Close ${tab.title}`}
                 title="Close (Ctrl+Shift+W)"
@@ -212,6 +244,20 @@ export function Header({
                 </button>
               ))}
             </div>
+            {layout !== "single" && (
+              <button
+                type="button"
+                onClick={onToggleBroadcast}
+                aria-label={broadcast ? "Stop typing in all panes" : "Type in all panes at once"}
+                aria-pressed={broadcast}
+                title="Type in all panes at once (Ctrl+Shift+B)"
+                className={`${iconBtn} ml-1 ${
+                  broadcast ? "bg-nex-warning/20 text-nex-warning ring-1 ring-nex-warning/40 hover:bg-nex-warning/30 hover:text-nex-warning" : ""
+                }`}
+              >
+                <Radio className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleMonitor}

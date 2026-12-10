@@ -102,5 +102,5 @@ pub fn run() {
             commands::sftp_disconnect,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running NEXSSH");
+        .expect("error while running Hatch");
 }
