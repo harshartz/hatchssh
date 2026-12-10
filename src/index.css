@@ -225,14 +225,16 @@
 
 /* ---- Theme switch ------------------------------------------------------- */
 
-/* The window cross-fades between themes as one snapshot (motion.ts). */
-.theme-transition .vt-main {
-  view-transition-name: none;
-}
-.theme-transition::view-transition-old(root),
-.theme-transition::view-transition-new(root) {
-  animation-duration: 320ms;
-  animation-timing-function: ease-in-out;
+/* Theme switch: colours fade on the live page for a moment (motion.ts). */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition-property: background-color, border-color, color, fill, stroke, stop-color, outline-color,
+    box-shadow, text-decoration-color, stroke-dasharray !important;
+  transition-duration: 300ms !important;
+  transition-timing-function: ease-in-out !important;
+  transition-delay: 0s !important;
 }
 
 /* ---- Feedback ----------------------------------------------------------- */

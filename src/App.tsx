@@ -228,8 +228,8 @@ export function App() {
 
   const toggleTheme = async () => {
     const next: AppSettings = { ...settings, theme: theme === "dark" ? "light" : "dark" };
-    // The window cross-fades to the new theme. Set the root classes here too, not only in the
-    // effect below, so the transition's "after" snapshot already has the new colours.
+    // Colours fade to the new theme. Set the root classes here too, not only in the
+    // effect below, so they change in the same frame as everything else.
     themeTransition(() => {
       setSettings(next);
       const root = document.documentElement;

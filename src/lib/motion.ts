@@ -70,18 +70,23 @@ export function flashCopied(label = "Copied"): void {
   window.setTimeout(() => pill.remove(), 1500);
 }
 
-/** Switch the theme with a soft cross-fade of the whole window. */
+let themeTimer: number | undefined;
+
+/**
+ * Switch the theme with a soft colour fade. The live page's colours transition
+ * (see `.theme-switching` in index.css) instead of cross-fading a snapshot, so
+ * live content such as the monitor gauges never blinks.
+ */
 export function themeTransition(update: () => void): void {
-  const doc = document as ViewTransitionDocument;
-  if (!doc.startViewTransition || prefersReducedMotion()) {
+  if (prefersReducedMotion()) {
     update();
     return;
   }
   const root = document.documentElement;
-  // Fade the window as one piece (no separate content-area slide).
-  root.classList.add("theme-transition");
-  const transition = doc.startViewTransition(() => flushSync(update));
-  void transition.finished.finally(() => root.classList.remove("theme-transition"));
+  root.classList.add("theme-switching");
+  flushSync(update);
+  window.clearTimeout(themeTimer);
+  themeTimer = window.setTimeout(() => root.classList.remove("theme-switching"), 400);
 }
 
 function takeRecentCard(): HTMLElement | null {
