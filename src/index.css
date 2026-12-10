@@ -393,31 +393,22 @@
 
 /* ---- Launch splash ------------------------------------------------------ */
 
-/* 0–350ms the logo arrives, the lid opens; at 950ms the view zooms through the hatch (to 1400ms). */
+/* Dots link up into the logo (LaunchSplash.tsx); at 760ms the drawn logo lights up,
+   at 1100ms the splash fades into the app (done by 1520ms). */
 .launch-splash {
-  animation: splash-fade 450ms ease-in 950ms forwards;
+  animation: splash-fade 420ms ease-in 1100ms forwards;
 }
 .launch-splash-logo {
-  animation:
-    splash-arrive 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
-    splash-zoom 450ms cubic-bezier(0.55, 0, 1, 0.45) 950ms forwards;
-}
-.launch-splash-title {
-  animation:
-    splash-title 300ms ease-out 250ms backwards,
-    vt-fade-out 150ms ease-in 950ms forwards;
+  opacity: 0;
+  animation: splash-glow 300ms ease-out 760ms forwards;
 }
 @keyframes splash-fade {
   to { opacity: 0; visibility: hidden; }
 }
-@keyframes splash-arrive {
-  from { opacity: 0; transform: scale(0.85); }
-}
-@keyframes splash-zoom {
-  to { opacity: 0; transform: scale(7); }
-}
-@keyframes splash-title {
-  from { opacity: 0; transform: translateY(6px); }
+@keyframes splash-glow {
+  from { opacity: 0; filter: drop-shadow(0 0 0 rgb(var(--nex-accent) / 0)); }
+  60% { opacity: 1; filter: drop-shadow(0 0 14px rgb(var(--nex-accent) / 0.65)); }
+  to { opacity: 1; filter: drop-shadow(0 0 4px rgb(var(--nex-accent) / 0.35)); }
 }
 
 /* ---- Hatch lid closing (vault lock) ------------------------------------- */

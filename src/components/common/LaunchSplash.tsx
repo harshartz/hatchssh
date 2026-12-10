@@ -1,35 +1,149 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/layout/Logo";
 import { prefersReducedMotion } from "@/lib/motion";
 
-/** The whole splash, including its zoom-out (see `.launch-splash` in index.css). */
-const TOTAL_MS = 1450;
+/** The whole splash, including its fade-out (see `.launch-splash` in index.css). */
+const TOTAL_MS = 1520;
+/** Dots fly in over this long (each with a small random delay). */
+const FLY_MS = 650;
+/** Links between dots fade in from here. */
+const LINK_FROM_MS = 350;
+/** Dots and links fade out from here, as the drawn logo lights up. */
+const DOTS_FADE_FROM_MS = 900;
+const DOTS_FADE_MS = 300;
 
 /**
- * Startup moment: the hatch lid opens and the view zooms through it into the app.
+ * Startup moment: glowing dots fly in from the edges and link up into the
+ * Hatch logo, the logo lights up, then everything fades into the app (and the
+ * home screen's network background).
  *
- * Plain CSS animations, removed by a timer: the splash goes away on time even if an
- * animation never runs. It never blocks input (pointer-events: none) and is skipped
+ * Removed by a timer, so the splash goes away on time even if an animation
+ * never runs. It never blocks input (pointer-events: none) and is skipped
  * under reduced motion.
  */
 export function LaunchSplash() {
   const [show, setShow] = useState(() => !prefersReducedMotion());
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const logoRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!show) return;
     const timer = window.setTimeout(() => setShow(false), TOTAL_MS);
-    return () => window.clearTimeout(timer);
+    const canvas = canvasRef.current;
+    const logo = logoRef.current;
+    const stop = canvas && logo ? flyIntoLogo(canvas, logo) : undefined;
+    return () => {
+      window.clearTimeout(timer);
+      stop?.();
+    };
   }, [show]);
 
   if (!show) return null;
   return (
     <div
-      className="launch-splash pointer-events-none fixed inset-0 z-[150] flex flex-col items-center justify-center gap-4 bg-nex-bg"
+      className="launch-splash pointer-events-none fixed inset-0 z-[150] flex items-center justify-center bg-nex-bg"
       aria-hidden="true"
     >
-      <div className="launch-splash-logo">
-        <Logo className="h-24 w-24" motion="open" />
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <div ref={logoRef} className="launch-splash-logo relative">
+        <Logo className="h-24 w-24" />
       </div>
-      <span className="launch-splash-title text-2xl font-extrabold tracking-wide text-nex-text">Hatch</span>
     </div>
   );
+}
+
+/** Points along the logo's shapes, in the Logo SVG's own coordinates (see Logo.tsx). */
+function logoPoints(): [number, number][] {
+  const pts: [number, number][] = [];
+  // Body outline: x 128–384, y 176–384.
+  const per = 2 * (256 + 208);
+  for (let i = 0; i < 18; i++) {
+    const d = (i / 18) * per;
+    if (d < 256) pts.push([128 + d, 176]);
+    else if (d < 464) pts.push([384, 176 + d - 256]);
+    else if (d < 720) pts.push([384 - (d - 464), 384]);
+    else pts.push([128, 384 - (d - 720)]);
+  }
+  // Lid, tilted -13° about (130, 166).
+  const rad = (-13 * Math.PI) / 180;
+  for (let i = 0; i < 6; i++) {
+    const dx = 110 + i * 57.6 - 130;
+    pts.push([130 + dx * Math.cos(rad), 166 + dx * Math.sin(rad)]);
+  }
+  // Prompt chevron and cursor.
+  pts.push([194, 244], [217, 263], [240, 282], [217, 301], [194, 320], [262, 320], [290, 320], [318, 320]);
+  // The Logo's inner group is shifted down by 8.
+  return pts.map(([x, y]) => [x, y + 8]);
+}
+
+/** A theme colour ("88 101 242") as "88,101,242" for rgba(). */
+function themeColor(name: string, fallback: string): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v ? v.split(/\s+/).join(",") : fallback;
+}
+
+/** Animate dots from the window's edges onto the logo. Returns a stop function. */
+function flyIntoLogo(canvas: HTMLCanvasElement, logo: HTMLElement): () => void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return () => undefined;
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.scale(dpr, dpr);
+
+  // Map logo coordinates (viewBox 85 78 340 340) onto where the logo sits on screen.
+  const box = logo.getBoundingClientRect();
+  const scale = box.width / 340;
+  const toScreen = ([x, y]: [number, number]): [number, number] => [
+    box.left + (x - 85) * scale,
+    box.top + (y - 78) * scale,
+  ];
+
+  const primary = themeColor("--nex-primary", "88,101,242");
+  const accent = themeColor("--nex-accent", "0,194,255");
+  const reach = Math.max(W, H) * 0.75;
+  const dots = logoPoints().map((p, i, all) => {
+    const [tx, ty] = toScreen(p);
+    const angle = (i / all.length) * Math.PI * 2 + Math.random() * 0.4;
+    return { sx: W / 2 + Math.cos(angle) * reach, sy: H / 2 + Math.sin(angle) * reach, tx, ty, delay: Math.random() * 180 };
+  });
+  const linkDistance = 46 * scale * 3.2;
+  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+  const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
+
+  const start = performance.now();
+  let frame = 0;
+  const draw = (now: number) => {
+    const t = now - start;
+    ctx.clearRect(0, 0, W, H);
+    const fade = t < DOTS_FADE_FROM_MS ? 1 : clamp01(1 - (t - DOTS_FADE_FROM_MS) / DOTS_FADE_MS);
+    const link = clamp01((t - LINK_FROM_MS) / 400);
+    const pos = dots.map((d) => {
+      const k = easeOut(clamp01((t - d.delay) / FLY_MS));
+      return [d.sx + (d.tx - d.sx) * k, d.sy + (d.ty - d.sy) * k] as const;
+    });
+    ctx.lineWidth = 1;
+    for (let i = 0; i < pos.length; i++) {
+      for (let j = i + 1; j < pos.length; j++) {
+        const dist = Math.hypot(pos[i][0] - pos[j][0], pos[i][1] - pos[j][1]);
+        if (dist >= linkDistance) continue;
+        ctx.strokeStyle = `rgba(${primary},${0.5 * link * fade * (1 - dist / linkDistance)})`;
+        ctx.beginPath();
+        ctx.moveTo(pos[i][0], pos[i][1]);
+        ctx.lineTo(pos[j][0], pos[j][1]);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = `rgba(${accent},${0.95 * fade})`;
+    for (const [x, y] of pos) {
+      ctx.beginPath();
+      ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (t < DOTS_FADE_FROM_MS + DOTS_FADE_MS) frame = requestAnimationFrame(draw);
+  };
+  frame = requestAnimationFrame(draw);
+  return () => cancelAnimationFrame(frame);
 }
