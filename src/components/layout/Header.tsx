@@ -168,13 +168,16 @@ export function Header({
               <button
                 type="button"
                 onClick={() => onSelectTab(tab.sessionId)}
-                className="flex max-w-[180px] items-center gap-2"
+                // Shakes once when the session fails.
+                className={`flex max-w-[180px] items-center gap-2 ${failed ? "animate-shake" : ""}`}
                 title={`${tab.username}@${tab.host}`}
               >
                 <span
+                  // Keyed by status so the dot remounts on change: a ring ripples out when it connects.
+                  key={tab.status}
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     tab.status === "connected"
-                      ? "bg-nex-success"
+                      ? "connect-ping bg-nex-success"
                       : failed
                         ? "bg-nex-error"
                         : "animate-pulse bg-nex-warning"

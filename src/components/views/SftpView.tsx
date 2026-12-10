@@ -34,6 +34,7 @@ import type {
   TransferRecord,
 } from "@/types/nexssh";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
+import { toast } from "@/lib/toast";
 
 interface SftpViewProps {
   connections: ConnectionProfile[];
@@ -518,7 +519,8 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
     void api.listTransfers().then(setHistory).catch(() => undefined);
   }, []);
 
-  const transferOne = async (direction: "upload" | "download", entry: Entry, destination: Listing) => {
+  /** Transfer one item; resolves to whether it succeeded. */
+  const transferOne = async (direction: "upload" | "download", entry: Entry, destination: Listing): Promise<boolean> => {
     const tempId = `pending-${crypto.randomUUID()}`;
     const clear = (id: string) =>
       setActive((prev) => {
@@ -546,6 +548,7 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
           : await api.sftpDownload(selectedConnId, entry.path, destination.currentPath);
       clear(tempId);
       clear(record.id);
+      return true;
     } catch (err) {
       // Replace this item's running row with a failed row that stays until dismissed.
       setActive((prev) => {
@@ -569,6 +572,7 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
           },
         };
       });
+      return false;
     }
   };
 
@@ -593,8 +597,15 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
     )
       return;
 
+    let done = 0;
     for (const entry of items) {
-      await transferOne(direction, entry, destination);
+      if (await transferOne(direction, entry, destination)) done++;
+    }
+    if (done > 0) {
+      const what = done === 1 && items.length === 1 ? items[0].name : `${done} of ${items.length} items`;
+      toast(direction === "upload" ? "Upload complete" : "Download complete", {
+        detail: `${what} → ${destination.currentPath}`,
+      });
     }
     if (direction === "upload") void remote.refresh();
     else void local.refresh();
@@ -794,7 +805,8 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
               const pct = t.bytesTotal > 0 ? Math.min(100, (t.bytesDone / t.bytesTotal) * 100) : null;
               const DirIcon = t.direction === "upload" ? ArrowUpFromLine : ArrowDownToLine;
               return (
-                <div key={t.transferId} className="animate-fade-in">
+                // A row that turns into a failure shakes once.
+                <div key={t.transferId} className={t.status === "failed" ? "animate-shake" : "animate-fade-in"}>
                   <div className="flex items-center gap-2">
                     <DirIcon className={`h-3.5 w-3.5 shrink-0 ${t.status === "failed" ? "text-nex-error" : "text-nex-primary"}`} />
                     <span className="truncate font-mono text-nex-text">{t.name}</span>
@@ -854,7 +866,17 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
                     t.status === "completed" ? "text-nex-success" : t.status === "failed" ? "text-nex-error" : "text-nex-accent"
                   }`}
                 >
-                  {t.status}
+                  {t.status === "completed" ? (
+                    <span className="inline-flex items-center gap-1">
+                      {/* Finished transfers draw their checkmark. */}
+                      <svg viewBox="0 0 24 24" className="check-draw h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="4 12 10 18 20 6" />
+                      </svg>
+                      done
+                    </span>
+                  ) : (
+                    t.status
+                  )}
                 </span>
               </div>
             ))}

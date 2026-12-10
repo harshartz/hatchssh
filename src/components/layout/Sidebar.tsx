@@ -84,6 +84,8 @@ export function Sidebar({
   onMoveToGroup,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
+  // The session just favourited, so its star can pop (cleared after the animation).
+  const [poppedStar, setPoppedStar] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuEntry[] } | null>(null);
 
@@ -201,11 +203,22 @@ export function Sidebar({
         <div className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md bg-nex-card pl-1 group-focus-within:flex group-hover:flex">
           <button
             type="button"
-            onClick={() => onToggleFavorite(c.id)}
+            onClick={() => {
+              if (!c.isFavorite) {
+                setPoppedStar(c.id);
+                window.setTimeout(() => setPoppedStar((id) => (id === c.id ? null : id)), 600);
+              }
+              onToggleFavorite(c.id);
+            }}
             aria-label={c.isFavorite ? `Unfavorite ${c.name}` : `Favorite ${c.name}`}
-            className="rounded p-1 text-nex-muted hover:text-nex-warning"
+            className="relative rounded p-1 text-nex-muted hover:text-nex-warning"
           >
-            <Star className={`h-3.5 w-3.5 ${c.isFavorite ? "fill-nex-warning text-nex-warning" : ""}`} />
+            {poppedStar === c.id && <span className="star-burst" aria-hidden="true" />}
+            <Star
+              className={`h-3.5 w-3.5 ${c.isFavorite ? "fill-nex-warning text-nex-warning" : ""} ${
+                poppedStar === c.id ? "star-pop" : ""
+              }`}
+            />
           </button>
           <button
             type="button"

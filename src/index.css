@@ -224,6 +224,216 @@
   to { background-position: -50% 0; }
 }
 
+/* ---- Theme switch ------------------------------------------------------- */
+
+/* The new theme spreads out in a circle (motion.ts); take the window as one snapshot. */
+.theme-transition .vt-main {
+  view-transition-name: none;
+}
+.theme-transition::view-transition-old(root),
+.theme-transition::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+.theme-transition::view-transition-new(root) {
+  z-index: 1;
+}
+
+/* ---- Feedback ----------------------------------------------------------- */
+
+/* "Copied" label that floats up from the pointer. */
+.copied-pill {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+  translate: -50% -130%;
+  border-radius: 9999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgb(var(--nex-bg));
+  background: rgb(var(--nex-accent));
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+  animation: copied-float 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes copied-float {
+  0% { opacity: 0; transform: translateY(6px) scale(0.9); }
+  20% { opacity: 1; transform: translateY(0) scale(1); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-14px); }
+}
+
+/* One short shake: a failed connection or transfer, or a changed host key. */
+.animate-shake {
+  animation: shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+@keyframes shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(2px); }
+  30%, 50%, 70% { transform: translateX(-3px); }
+  40%, 60% { transform: translateX(3px); }
+}
+
+/* Tab status dot: one ring ripples out when the session connects. */
+.connect-ping {
+  position: relative;
+}
+.connect-ping::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: rgb(var(--nex-success));
+  animation: connect-ping 900ms cubic-bezier(0, 0, 0.2, 1) 1 forwards;
+}
+@keyframes connect-ping {
+  from { transform: scale(1); opacity: 0.8; }
+  to { transform: scale(4); opacity: 0; }
+}
+
+/* Pane border: one green glow when the session connects. */
+.connected-flash {
+  animation: connected-flash 1100ms ease-out forwards;
+}
+@keyframes connected-flash {
+  0% { box-shadow: inset 0 0 0 2px rgb(var(--nex-success) / 0.9), inset 0 0 40px rgb(var(--nex-success) / 0.25); }
+  100% { box-shadow: inset 0 0 0 2px rgb(var(--nex-success) / 0), inset 0 0 40px rgb(var(--nex-success) / 0); }
+}
+
+/* Favourite star: pops, with a ring bursting out behind it. */
+.star-pop {
+  animation: star-pop 480ms cubic-bezier(0.34, 1.8, 0.64, 1);
+}
+@keyframes star-pop {
+  0% { transform: scale(0.4) rotate(-30deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.star-burst {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  pointer-events: none;
+  border: 2px solid rgb(var(--nex-warning));
+  animation: star-burst 520ms ease-out forwards;
+}
+@keyframes star-burst {
+  from { transform: scale(0.3); opacity: 1; }
+  to { transform: scale(1.4); opacity: 0; }
+}
+
+/* Changed host key: the shield pulses red until a decision is made. */
+.alert-pulse {
+  animation: alert-pulse 1.4s ease-in-out infinite;
+}
+@keyframes alert-pulse {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 rgb(var(--nex-error) / 0)); }
+  50% { transform: scale(1.12); filter: drop-shadow(0 0 8px rgb(var(--nex-error) / 0.8)); }
+}
+/* Its dialog panel lands, then shakes once. */
+.nex-modal > .host-key-changed {
+  animation:
+    pop-in 280ms cubic-bezier(0.34, 1.4, 0.64, 1) backwards,
+    shake 460ms cubic-bezier(0.36, 0.07, 0.19, 0.97) 300ms both;
+}
+
+/* SFTP: a finished transfer's checkmark draws itself. */
+.check-draw path,
+.check-draw polyline {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: check-draw 420ms ease-out 80ms forwards;
+}
+@keyframes check-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* ---- Live data ---------------------------------------------------------- */
+
+/* Tunnels: dashes flowing from the local port to the remote end. */
+.tunnel-flow {
+  background-image: linear-gradient(90deg, rgb(var(--nex-success)) 50%, transparent 50%);
+  background-size: 10px 2px;
+  background-repeat: repeat-x;
+  background-position: 0 50%;
+  animation: tunnel-flow 600ms linear infinite;
+}
+@keyframes tunnel-flow {
+  to { background-position: 10px 50%; }
+}
+
+/* Monitor: arrows nudge in their direction, faster with more traffic (duration set inline). */
+.rate-flow-up {
+  animation: rate-up 1s ease-in-out infinite;
+}
+.rate-flow-down {
+  animation: rate-down 1s ease-in-out infinite;
+}
+@keyframes rate-up {
+  0%, 100% { transform: translateY(1px); opacity: 0.6; }
+  50% { transform: translateY(-2px); opacity: 1; }
+}
+@keyframes rate-down {
+  0%, 100% { transform: translateY(-1px); opacity: 0.6; }
+  50% { transform: translateY(2px); opacity: 1; }
+}
+/* Monitor charts: each new sample slides the lines one step left over the poll interval. */
+.chart-slide {
+  animation: chart-slide var(--chart-duration, 2s) linear both;
+}
+@keyframes chart-slide {
+  from { transform: translateX(var(--chart-step, 0px)); }
+  to { transform: translateX(0); }
+}
+/* A gauge entering the red gives one attention pulse. */
+.gauge-alert {
+  animation: gauge-alert 900ms ease-out;
+}
+@keyframes gauge-alert {
+  0% { box-shadow: 0 0 0 0 rgb(var(--nex-error) / 0.7); }
+  100% { box-shadow: 0 0 0 14px rgb(var(--nex-error) / 0); }
+}
+
+/* ---- Launch splash ------------------------------------------------------ */
+
+/* 0–350ms the logo arrives, the lid opens; at 950ms the view zooms through the hatch (to 1400ms). */
+.launch-splash {
+  animation: splash-fade 450ms ease-in 950ms forwards;
+}
+.launch-splash-logo {
+  animation:
+    splash-arrive 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    splash-zoom 450ms cubic-bezier(0.55, 0, 1, 0.45) 950ms forwards;
+}
+.launch-splash-title {
+  animation:
+    splash-title 300ms ease-out 250ms backwards,
+    vt-fade-out 150ms ease-in 950ms forwards;
+}
+@keyframes splash-fade {
+  to { opacity: 0; visibility: hidden; }
+}
+@keyframes splash-arrive {
+  from { opacity: 0; transform: scale(0.85); }
+}
+@keyframes splash-zoom {
+  to { opacity: 0; transform: scale(7); }
+}
+@keyframes splash-title {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+/* ---- Hatch lid closing (vault lock) ------------------------------------- */
+
+.hatch-lid-close {
+  animation: hatch-lid-close 520ms cubic-bezier(0.55, 0, 0.75, 0) 150ms forwards;
+}
+@keyframes hatch-lid-close {
+  from { transform: rotate(0deg); }
+  80% { transform: rotate(14deg); }
+  90% { transform: rotate(12deg); }
+  to { transform: rotate(13deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

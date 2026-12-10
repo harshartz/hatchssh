@@ -17,7 +17,8 @@ export function FadePresence({ show, children }: { show: boolean; children: Reac
           key="presence"
           className="absolute h-0 w-0"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.14, ease: "easeIn" } }}
+          // pointer-events applies at once, so a closing dialog never blocks clicks while it fades.
+          exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.14, ease: "easeIn" } }}
         >
           {children}
         </motion.div>

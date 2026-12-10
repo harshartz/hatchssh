@@ -5,15 +5,21 @@
  * - "none" (default): static.
  * - "open": the lid swings open once, with a little bounce (home screen, vault unlock).
  * - "connecting": the lid keeps lifting and settling and the cursor blinks, while a session connects.
+ * - "close": the lid swings shut and stays shut (vault lock).
  */
 export function Logo({
   className = "h-7 w-7",
   motion = "none",
 }: {
   className?: string;
-  motion?: "none" | "open" | "connecting";
+  motion?: "none" | "open" | "connecting" | "close";
 }) {
-  const lidMotion = motion === "open" ? "hatch-lid-open" : motion === "connecting" ? "hatch-lid-connecting" : "";
+  const lidMotion = {
+    none: "",
+    open: "hatch-lid-open",
+    connecting: "hatch-lid-connecting",
+    close: "hatch-lid-close",
+  }[motion];
   return (
     <svg viewBox="85 78 340 340" className={className} fill="none" aria-hidden="true">
       <g transform="translate(0, 8)">

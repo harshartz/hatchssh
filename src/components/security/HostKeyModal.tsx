@@ -12,13 +12,14 @@ export function HostKeyModal({ prompt, onDecision }: HostKeyModalProps) {
   return (
     <div className="nex-modal fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div
+        // A changed key is a possible attack: the panel shakes once on arrival.
         className={`w-full max-w-lg rounded-2xl border bg-nex-card p-6 shadow-2xl ${
-          isChanged ? "border-nex-error" : "border-nex-warning/60"
+          isChanged ? "host-key-changed border-nex-error" : "border-nex-warning/60"
         }`}
       >
         <div className="flex items-start gap-3">
           {isChanged ? (
-            <ShieldAlert className="h-7 w-7 shrink-0 text-nex-error" />
+            <ShieldAlert className="alert-pulse h-7 w-7 shrink-0 text-nex-error" />
           ) : (
             <AlertTriangle className="h-7 w-7 shrink-0 text-nex-warning" />
           )}

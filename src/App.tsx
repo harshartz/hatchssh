@@ -24,8 +24,12 @@ import { SnippetsView } from "@/components/views/SnippetsView";
 import { HistoryView } from "@/components/views/HistoryView";
 import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
-import { trackSessionCardClicks, viewTransition } from "@/lib/motion";
+import { themeTransition, trackSessionCardClicks, viewTransition } from "@/lib/motion";
+import { toast } from "@/lib/toast";
+import { AnimatePresence, motion } from "motion/react";
 import { FadePresence } from "@/components/common/Motion";
+import { Toaster } from "@/components/common/Toaster";
+import { LaunchSplash } from "@/components/common/LaunchSplash";
 import {
   INITIAL_PANES,
   activeSession,
@@ -217,7 +221,14 @@ export function App() {
 
   const toggleTheme = async () => {
     const next: AppSettings = { ...settings, theme: theme === "dark" ? "light" : "dark" };
-    setSettings(next);
+    // The new theme spreads out in a circle. Set the root classes here too, not only in the
+    // effect below, so the transition's "after" snapshot already has the new colours.
+    themeTransition(() => {
+      setSettings(next);
+      const root = document.documentElement;
+      root.classList.toggle("light", next.theme === "light");
+      root.classList.toggle("dark", next.theme !== "light");
+    });
     if (isTauriRuntime()) {
       await api.updateSettings(next).catch((err) => setBannerNotice(String(err)));
     }
@@ -439,6 +450,7 @@ export function App() {
   ) => {
     const saved = await api.saveConnection(payload);
     await loadWorkspace();
+    toast(payload.id ? "Session updated" : "Session saved", { detail: `${saved.username}@${saved.host}` });
     if (connectAfter) {
       await handleConnect(saved);
     }
@@ -464,6 +476,7 @@ export function App() {
       await api.createGroup(name, null, color);
     }
     await loadWorkspace();
+    toast(groupModal ? "Group updated" : "Group created", { detail: name });
   };
 
   const handleDeleteGroup = async (group: ServerGroup) => {
@@ -634,28 +647,41 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen bg-nex-bg text-nex-text">
-      {!isFullscreen && (
-        <Sidebar
-          connections={connections}
-          groups={groups}
-          openConnectionIds={openConnectionIds}
-          activeSection={section}
-          onSelectSection={setSection}
-          onConnect={(p) => void handleConnect(p)}
-          onQuickConnect={() => openQuickConnect()}
-          onNewSession={openNewSession}
-          onEdit={(p) => {
-            setEditingProfile(p);
-            setModalOpen(true);
-          }}
-          onDelete={(id) => void handleDeleteConnection(id)}
-          onToggleFavorite={(id) => void handleToggleFavorite(id)}
-          onNewGroup={() => setGroupModal(null)}
-          onEditGroup={(g) => setGroupModal(g)}
-          onDeleteGroup={(g) => void handleDeleteGroup(g)}
-          onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
-        />
-      )}
+      {/* Full screen: the sidebar slides away instead of snapping. It keeps its space until it has left,
+          so the terminal resizes once instead of on every frame. */}
+      <AnimatePresence initial={false}>
+        {!isFullscreen && (
+          <motion.div
+            key="sidebar"
+            className="flex shrink-0"
+            initial={{ x: "-100%", opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: "-100%", opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <Sidebar
+              connections={connections}
+              groups={groups}
+              openConnectionIds={openConnectionIds}
+              activeSection={section}
+              onSelectSection={setSection}
+              onConnect={(p) => void handleConnect(p)}
+              onQuickConnect={() => openQuickConnect()}
+              onNewSession={openNewSession}
+              onEdit={(p) => {
+                setEditingProfile(p);
+                setModalOpen(true);
+              }}
+              onDelete={(id) => void handleDeleteConnection(id)}
+              onToggleFavorite={(id) => void handleToggleFavorite(id)}
+              onNewGroup={() => setGroupModal(null)}
+              onEditGroup={(g) => setGroupModal(g)}
+              onDeleteGroup={(g) => void handleDeleteGroup(g)}
+              onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
@@ -725,6 +751,7 @@ export function App() {
                   onDuplicateTab={(id) => void handleDuplicateTab(id)}
                   onCloseTab={(id) => void requestCloseTab(id)}
                   onTabStatusChange={handleTabStatusChange}
+                  onReconnectTab={(id) => void handleReconnectTab(id)}
                 />
               </div>
             )}
@@ -764,6 +791,7 @@ export function App() {
                     onSaveTunnel={async (payload) => {
                       await api.saveTunnel(payload);
                       await loadWorkspace();
+                      toast("Tunnel saved", { detail: payload.name });
                     }}
                     onDeleteTunnel={async (id) => {
                       await api.deleteTunnel(id);
@@ -850,9 +878,21 @@ export function App() {
               </div>
             )}
           </main>
-          {terminalVisible && monitorOpen && (
-            <MonitorPanel tab={monitorTab} onClose={() => setMonitorOpen(false)} />
-          )}
+          {/* The monitor slides in from the right (transform only, so the terminal resizes once). */}
+          <AnimatePresence initial={false}>
+            {terminalVisible && monitorOpen && (
+              <motion.div
+                key="monitor"
+                className="flex shrink-0"
+                initial={{ x: "100%", opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: "100%", opacity: 0 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <MonitorPanel tab={monitorTab} onClose={() => setMonitorOpen(false)} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
@@ -884,6 +924,8 @@ export function App() {
       {drag && <DragGhost drag={drag} hint={dragHint} />}
 
       <ConfirmHost />
+      <Toaster />
+      <LaunchSplash />
 
       <FadePresence show={sessionSearchOpen}>
         <SessionSearch

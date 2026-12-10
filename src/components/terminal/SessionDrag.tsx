@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { motion, useSpring } from "motion/react";
 import { ArrowLeftRight, GripVertical, PanelTop } from "lucide-react";
 
 /**
@@ -133,17 +134,30 @@ export function useSessionDrag({
 /** Floating label that follows the pointer and says what dropping will do. */
 export function DragGhost({ drag, hint }: { drag: SessionDragState; hint: string }) {
   const Icon = drag.target?.kind === "pane" ? PanelTop : drag.target?.kind === "tab" ? ArrowLeftRight : GripVertical;
+  // Tilt with horizontal speed, like a card held at one corner, and settle back when still.
+  const rotate = useSpring(0, { stiffness: 260, damping: 18 });
+  const lastX = useRef(drag.x);
+  useEffect(() => {
+    const dx = drag.x - lastX.current;
+    lastX.current = drag.x;
+    rotate.set(Math.max(-12, Math.min(12, dx * 0.9)));
+    const settle = window.setTimeout(() => rotate.set(0), 90);
+    return () => window.clearTimeout(settle);
+  }, [drag.x, rotate]);
   return createPortal(
-    <div
-      className="pointer-events-none fixed z-[100] flex max-w-[260px] items-center gap-2 rounded-lg bg-nex-card px-2.5 py-1.5 text-xs shadow-2xl ring-1 ring-nex-primary/50"
-      style={{ left: drag.x + 14, top: drag.y + 10 }}
+    <motion.div
+      className="pointer-events-none fixed z-[100] flex max-w-[260px] origin-top-left items-center gap-2 rounded-lg bg-nex-card px-2.5 py-1.5 text-xs shadow-2xl ring-1 ring-nex-primary/50"
+      style={{ left: drag.x + 14, top: drag.y + 10, rotate }}
+      initial={{ scale: 0.85, opacity: 0 }}
+      animate={{ scale: drag.target ? 1.04 : 1, opacity: 1 }}
+      transition={{ type: "spring", stiffness: 500, damping: 30 }}
     >
       <Icon className="h-3.5 w-3.5 shrink-0 text-nex-primary" />
       <span className="min-w-0">
         <span className="block truncate font-medium text-nex-text">{drag.label}</span>
         <span className="block truncate text-[11px] text-nex-muted">{hint}</span>
       </span>
-    </div>,
+    </motion.div>,
     document.body
   );
 }

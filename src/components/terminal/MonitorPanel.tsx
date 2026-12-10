@@ -95,7 +95,7 @@ export function MonitorPanel({ tab, onClose }: MonitorPanelProps) {
 
   return (
     <aside
-      className="flex w-[340px] shrink-0 animate-fade-in flex-col border-l border-nex-border bg-nex-sidebar"
+      className="flex w-[340px] shrink-0 flex-col border-l border-nex-border bg-nex-sidebar"
       aria-label="Server monitor"
     >
       <div className="border-b border-nex-border px-3.5 pb-3 pt-3">
@@ -203,12 +203,14 @@ export function MonitorPanel({ tab, onClose }: MonitorPanelProps) {
               <div className="grid grid-cols-2 gap-2">
                 <RateStat
                   icon={<ArrowDown className="h-3 w-3" />}
+                  flow="down"
                   label="Download"
                   rate={rates.rxBytesPerSec}
                   swatch="bg-nex-primary"
                 />
                 <RateStat
                   icon={<ArrowUp className="h-3 w-3" />}
+                  flow="up"
                   label="Upload"
                   rate={rates.txBytesPerSec}
                   swatch="border-nex-accent"
@@ -329,7 +331,9 @@ function Gauge({
   const arc = circ * 0.75;
   const filled = percent === null ? 0 : (percent / 100) * arc;
   return (
-    <section className="flex flex-col items-center rounded-xl bg-nex-card px-2 pb-2.5 pt-3 ring-1 ring-nex-border">
+    <section className="relative flex flex-col items-center rounded-xl bg-nex-card px-2 pb-2.5 pt-3 ring-1 ring-nex-border">
+      {/* Mounts when the gauge enters the red, so it pulses once. */}
+      {level === "critical" && <span className="gauge-alert pointer-events-none absolute inset-0 rounded-xl" />}
       <div className="relative h-[84px] w-[84px]">
         <svg
           viewBox="0 0 84 84"
@@ -460,14 +464,22 @@ function Meter({
   );
 }
 
+/** Seconds per arrow nudge: quicker as traffic grows (log scale), none when idle. */
+function flowDuration(bytesPerSec: number | null): number | null {
+  if (bytesPerSec === null || bytesPerSec < 256) return null;
+  return Math.max(0.35, 1.6 - Math.log10(bytesPerSec / 1024 + 1) * 0.35);
+}
+
 function RateStat({
   icon,
+  flow,
   label,
   rate,
   swatch,
   dashed = false,
 }: {
   icon: React.ReactNode;
+  flow: "up" | "down";
   label: string;
   rate: number | null;
   swatch: string;
@@ -480,7 +492,12 @@ function RateStat({
         <span
           className={dashed ? `w-3 border-t-2 border-dashed ${swatch}` : `h-0.5 w-3 rounded-full ${swatch}`}
         />
-        {icon}
+        <span
+          className={`inline-flex ${flowDuration(rate) !== null ? `rate-flow-${flow}` : ""}`}
+          style={{ animationDuration: `${flowDuration(rate) ?? 1}s` }}
+        >
+          {icon}
+        </span>
         {label}
       </div>
       <div className="mt-0.5 text-sm font-semibold tabular-nums">{rate === null ? "—" : `${formatBytes(rate)}/s`}</div>
@@ -548,6 +565,10 @@ function Chart({
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const gid = useId().replace(/:/g, "");
+  // Count new samples so each one restarts the slide animation (the lines' group is keyed by it).
+  const tickRef = useRef({ sig: "", n: 0 });
+  const sig = series.map((s) => `${s.values.length}:${s.values[s.values.length - 1] ?? ""}`).join("|");
+  if (sig !== tickRef.current.sig) tickRef.current = { sig, n: tickRef.current.n + 1 };
   const width = 100;
   const slots = HISTORY - 1;
   const longest = Math.max(0, ...series.map((s) => s.values.length));
@@ -582,6 +603,9 @@ function Chart({
           .join("")}`}
       >
         <defs>
+          <clipPath id={`${gid}-clip`}>
+            <rect x={0} y={-4} width={width} height={height + 8} />
+          </clipPath>
           {series.map((s, si) => (
             <linearGradient key={s.label} id={`${gid}-${si}`} x1="0" y1="0" x2="0" y2="1" className={s.tone}>
               <stop offset="0%" stopColor="currentColor" stopOpacity={s.dashed ? 0.12 : 0.35} />
@@ -624,26 +648,35 @@ function Chart({
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {series.map((s, si) => {
-          const n = s.values.length;
-          if (n < 2) return null;
-          const pts = s.values.map((v, i) => `${x(i, n).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
-          return (
-            <g key={s.label} className={s.tone}>
-              <polygon points={`${x(0, n)},${height} ${pts} ${x(n - 1, n)},${height}`} fill={`url(#${gid}-${si})`} />
-              <polyline
-                points={pts}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeDasharray={s.dashed ? "4 3" : undefined}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          );
-        })}
+        {/* Each new sample slides the lines one step left over the poll interval, instead of jumping. */}
+        <g clipPath={`url(#${gid}-clip)`}>
+          <g
+            key={tickRef.current.n}
+            className="chart-slide"
+            style={{ "--chart-step": `${width / slots}px`, "--chart-duration": `${POLL_MS}ms` } as React.CSSProperties}
+          >
+            {series.map((s, si) => {
+              const n = s.values.length;
+              if (n < 2) return null;
+              const pts = s.values.map((v, i) => `${x(i, n).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
+              return (
+                <g key={s.label} className={s.tone}>
+                  <polygon points={`${x(0, n)},${height} ${pts} ${x(n - 1, n)},${height}`} fill={`url(#${gid}-${si})`} />
+                  <polyline
+                    points={pts}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeDasharray={s.dashed ? "4 3" : undefined}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })}
+          </g>
+        </g>
         {hoverX !== null && (
           <line
             x1={hoverX}
