@@ -788,8 +788,8 @@ export function TerminalWorkspace({
           return (
             <div
               key={tab.sessionId}
-              // Going from hidden to shown restarts the CSS animation, so a pane fades in as it appears.
-              className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0 animate-pane-in"}
+              // No enter animation: switching to an open session should be instant.
+              className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0"}
               style={cell ? { gridColumn: cell.column, gridRow: cell.row } : undefined}
               data-pane-slot={slot === -1 ? undefined : slot}
               onMouseDown={() => slot !== -1 && onFocusPane(slot)}

@@ -107,7 +107,14 @@ const DEFAULT_VAULT_STATUS: VaultStatus = {
 export function App() {
   const [section, setSectionRaw] = useState<NavSection>("home");
   /** Change screens with an animated view transition; opening the terminal zooms out of the clicked session. */
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
   const setSection = useCallback((next: NavSection) => {
+    // Staying on the same screen (e.g. switching between open tabs) is instant: no transition.
+    if (next === sectionRef.current) {
+      setSectionRaw(next);
+      return;
+    }
     viewTransition(() => setSectionRaw(next), next === "terminal" ? { zoomTo: "terminal-stage" } : {});
   }, []);
   useEffect(() => trackSessionCardClicks(), []);
