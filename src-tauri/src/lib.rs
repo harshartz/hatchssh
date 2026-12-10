@@ -41,6 +41,16 @@ pub fn run() {
                 ssh,
                 sftp: Arc::new(SftpManager::new()),
             });
+            // The window starts hidden and the frontend shows it once it has painted (no white
+            // flash). Safety net: show it anyway after a few seconds if that never happens.
+            if let Some(window) = app.get_webview_window("main") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

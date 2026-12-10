@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hatch — One Gateway. All Your Servers.</title>
+    <script>
+      // Paint the saved theme's background before any CSS or app code loads, so launch never flashes white.
+      try {
+        if (localStorage.getItem("nexssh.theme") === "light") document.documentElement.className = "light";
+      } catch (e) {}
+    </script>
+    <style>
+      html { background: #0b1020; }
+      html.light { background: #ffffff; }
+    </style>
   </head>
   <body class="bg-nex-bg text-nex-text antialiased selection:bg-nex-primary/30 selection:text-nex-text">
     <div id="root"></div>
