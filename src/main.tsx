@@ -10,6 +10,5 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   </React.StrictMode>
 );
 
-// The window starts hidden with a dark background (tauri.conf.json); show it straight away.
-// Don't wait for animation frames here: a hidden webview doesn't run them.
+// Make sure the window is on screen (a no-op when it already is), then start-up animations may play.
 showAppWindow();

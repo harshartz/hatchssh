@@ -2,10 +2,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriRuntime } from "@/lib/tauri";
 
 /**
- * The app window starts hidden (tauri.conf.json) so an empty webview never
- * flashes white. `showAppWindow` shows it; `whenWindowShown` resolves once it is
- * on screen, so start-up animations don't play while nobody can see them (a
- * hidden webview also pauses animation frames).
+ * `showAppWindow` makes sure the window is on screen; `whenWindowShown` resolves
+ * once it is, so start-up animations don't play while nobody can see them (a
+ * hidden webview also pauses animation frames). The white flash at launch is
+ * prevented by the window's dark backgroundColor (tauri.conf.json) instead of
+ * starting hidden, which seemed to upset terminal text rendering on Linux.
  */
 let resolveShown: () => void = () => undefined;
 const shown = new Promise<void>((resolve) => {
