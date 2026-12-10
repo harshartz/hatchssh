@@ -98,7 +98,10 @@ pub fn handle_args(args: &[String]) -> CliOutcome {
 pub fn version_line() -> String {
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     match commit() {
-        Some(sha) => format!("hatchssh {VERSION} ({} {platform})", &sha[..sha.len().min(7)]),
+        Some(sha) => format!(
+            "hatchssh {VERSION} ({} {platform})",
+            &sha[..sha.len().min(7)]
+        ),
         None => format!("hatchssh {VERSION} ({platform})"),
     }
 }
