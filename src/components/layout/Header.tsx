@@ -248,8 +248,9 @@ export function Header({
                   role="radio"
                   aria-checked={layout === id}
                   aria-label={label}
-                  title={label}
-                  onClick={() => onLayoutChange(id)}
+                  title={layout === id && id !== "single" ? `${label}: click again for a single pane` : label}
+                  // Clicking the split layout you're already in goes back to a single pane.
+                  onClick={() => onLayoutChange(layout === id && id !== "single" ? "single" : id)}
                   className={`rounded p-1 transition ${
                     layout === id
                       ? "bg-nex-card text-nex-primary shadow-sm ring-1 ring-nex-border"
