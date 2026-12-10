@@ -226,17 +226,14 @@
 
 /* ---- Theme switch ------------------------------------------------------- */
 
-/* The new theme spreads out in a circle (motion.ts); take the window as one snapshot. */
+/* The window cross-fades between themes as one snapshot (motion.ts). */
 .theme-transition .vt-main {
   view-transition-name: none;
 }
 .theme-transition::view-transition-old(root),
 .theme-transition::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-.theme-transition::view-transition-new(root) {
-  z-index: 1;
+  animation-duration: 320ms;
+  animation-timing-function: ease-in-out;
 }
 
 /* ---- Feedback ----------------------------------------------------------- */

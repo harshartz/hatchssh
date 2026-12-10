@@ -70,30 +70,17 @@ export function flashCopied(label = "Copied"): void {
   window.setTimeout(() => pill.remove(), 1500);
 }
 
-/**
- * Switch the theme with a circle that spreads out from where the user clicked
- * (or the top-right corner, where the theme button lives, for keyboard use).
- */
+/** Switch the theme with a soft cross-fade of the whole window. */
 export function themeTransition(update: () => void): void {
   const doc = document as ViewTransitionDocument;
   if (!doc.startViewTransition || prefersReducedMotion()) {
     update();
     return;
   }
-  const at = recentPointer(1500) ?? { x: window.innerWidth - 40, y: 20 };
-  const radius = Math.hypot(Math.max(at.x, window.innerWidth - at.x), Math.max(at.y, window.innerHeight - at.y));
   const root = document.documentElement;
-  // Snapshot the whole window as one piece so the circle reveals everything at once.
+  // Fade the window as one piece (no separate content-area slide).
   root.classList.add("theme-transition");
-  const transition = doc.startViewTransition(() => flushSync(update)) as ViewTransition & { ready: Promise<void> };
-  void transition.ready
-    .then(() => {
-      root.animate(
-        { clipPath: [`circle(0px at ${at.x}px ${at.y}px)`, `circle(${radius}px at ${at.x}px ${at.y}px)`] },
-        { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" }
-      );
-    })
-    .catch(() => undefined);
+  const transition = doc.startViewTransition(() => flushSync(update));
   void transition.finished.finally(() => root.classList.remove("theme-transition"));
 }
 
