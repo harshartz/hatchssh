@@ -1,8 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { App } from "./App";
-import { isTauriRuntime } from "./lib/tauri";
+import { showAppWindow } from "./lib/windowShown";
 import "./index.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
@@ -11,14 +10,6 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   </React.StrictMode>
 );
 
-// The window starts hidden (tauri.conf.json) so the empty webview never flashes on screen.
-// Show it once the first frame, with the launch splash, has been painted.
-if (isTauriRuntime()) {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      void getCurrentWindow()
-        .show()
-        .catch(() => undefined);
-    })
-  );
-}
+// The window starts hidden with a dark background (tauri.conf.json); show it straight away.
+// Don't wait for animation frames here: a hidden webview doesn't run them.
+showAppWindow();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/layout/Logo";
 import { prefersReducedMotion } from "@/lib/motion";
+import { whenWindowShown } from "@/lib/windowShown";
 
 /** The whole splash, including its fade-out (see `.launch-splash` in index.css). */
 const TOTAL_MS = 2500;
@@ -23,11 +24,24 @@ const DOTS_FADE_MS = 350;
  */
 export function LaunchSplash() {
   const [show, setShow] = useState(() => !prefersReducedMotion());
+  // The animation waits until the window is actually on screen.
+  const [playing, setPlaying] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!show) return;
+    let cancelled = false;
+    void whenWindowShown().then(() => {
+      if (!cancelled) setPlaying(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [show]);
+
+  useEffect(() => {
+    if (!show || !playing) return;
     const timer = window.setTimeout(() => setShow(false), TOTAL_MS);
     const canvas = canvasRef.current;
     const logo = logoRef.current;
@@ -36,12 +50,12 @@ export function LaunchSplash() {
       window.clearTimeout(timer);
       stop?.();
     };
-  }, [show]);
+  }, [show, playing]);
 
   if (!show) return null;
   return (
     <div
-      className="launch-splash pointer-events-none fixed inset-0 z-[150] flex items-center justify-center bg-nex-bg"
+      className={`launch-splash ${playing ? "is-playing" : ""} pointer-events-none fixed inset-0 z-[150] flex items-center justify-center bg-nex-bg`}
       aria-hidden="true"
     >
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
@@ -86,16 +100,23 @@ function themeColor(name: string, fallback: string): string {
 function flyIntoLogo(canvas: HTMLCanvasElement, logo: HTMLElement): () => void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return () => undefined;
-  const W = canvas.clientWidth;
-  const H = canvas.clientHeight;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = W * dpr;
-  canvas.height = H * dpr;
-  ctx.scale(dpr, dpr);
+  let W = 0;
+  let H = 0;
+  // Re-measured every frame: the window may still be maximizing as the splash starts.
+  const measure = () => {
+    if (canvas.clientWidth === W && canvas.clientHeight === H) return;
+    W = canvas.clientWidth;
+    H = canvas.clientHeight;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  measure();
 
   // Map logo coordinates (viewBox 85 78 340 340) onto where the logo sits on screen.
-  const box = logo.getBoundingClientRect();
-  const scale = box.width / 340;
+  let box = logo.getBoundingClientRect();
+  let scale = box.width / 340;
   const toScreen = ([x, y]: [number, number]): [number, number] => [
     box.left + (x - 85) * scale,
     box.top + (y - 78) * scale,
@@ -103,13 +124,12 @@ function flyIntoLogo(canvas: HTMLCanvasElement, logo: HTMLElement): () => void {
 
   const primary = themeColor("--nex-primary", "88,101,242");
   const accent = themeColor("--nex-accent", "0,194,255");
-  const reach = Math.max(W, H) * 0.75;
-  const dots = logoPoints().map((p, i, all) => {
-    const [tx, ty] = toScreen(p);
-    const angle = (i / all.length) * Math.PI * 2 + Math.random() * 0.4;
-    return { sx: W / 2 + Math.cos(angle) * reach, sy: H / 2 + Math.sin(angle) * reach, tx, ty, delay: Math.random() * 220 };
+  const points = logoPoints();
+  // Start positions are fractions of the window, so a resize keeps them at the edges.
+  const dots = points.map((p, i) => {
+    const angle = (i / points.length) * Math.PI * 2 + Math.random() * 0.4;
+    return { p, ax: Math.cos(angle), ay: Math.sin(angle), delay: Math.random() * 220 };
   });
-  const linkDistance = 46 * scale * 3.2;
   const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
   const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 
@@ -117,12 +137,20 @@ function flyIntoLogo(canvas: HTMLCanvasElement, logo: HTMLElement): () => void {
   let frame = 0;
   const draw = (now: number) => {
     const t = now - start;
+    measure();
+    box = logo.getBoundingClientRect();
+    scale = box.width / 340;
+    const reach = Math.max(W, H) * 0.75;
+    const linkDistance = 46 * scale * 3.2;
     ctx.clearRect(0, 0, W, H);
     const fade = t < DOTS_FADE_FROM_MS ? 1 : clamp01(1 - (t - DOTS_FADE_FROM_MS) / DOTS_FADE_MS);
     const link = clamp01((t - LINK_FROM_MS) / 400);
     const pos = dots.map((d) => {
       const k = easeOut(clamp01((t - d.delay) / FLY_MS));
-      return [d.sx + (d.tx - d.sx) * k, d.sy + (d.ty - d.sy) * k] as const;
+      const [tx, ty] = toScreen(d.p);
+      const sx = W / 2 + d.ax * reach;
+      const sy = H / 2 + d.ay * reach;
+      return [sx + (tx - sx) * k, sy + (ty - sy) * k] as const;
     });
     ctx.lineWidth = 1;
     for (let i = 0; i < pos.length; i++) {
