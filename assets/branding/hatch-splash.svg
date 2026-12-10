@@ -8,18 +8,17 @@
 
   <rect width="800" height="500" rx="24" fill="url(#splash-bg)"/>
 
-  <g transform="translate(272, 68) scale(0.5)">
-    <rect x="24" y="24" width="464" height="464" rx="108" fill="#10182B" stroke="#1E293B" stroke-width="8"/>
+  <svg x="295" y="76" width="210" height="210" viewBox="85 78 340 340" fill="none">
     <g transform="translate(0, 8)">
-      <!-- Hatch body -->
-      <rect x="128" y="176" width="256" height="208" rx="44" fill="#151F35" stroke="#5865F2" stroke-width="28"/>
+      <!-- Hatch body: outline only, transparent inside -->
+      <rect x="128" y="176" width="256" height="208" rx="44" stroke="#5865F2" stroke-width="28"/>
       <!-- Lid, hinged on the left and swung open -->
       <rect x="110" y="146" width="288" height="40" rx="20" fill="#00C2FF" transform="rotate(-13 130 166)"/>
       <!-- Terminal prompt -->
-      <path d="M194 244l46 38-46 38" stroke="#F8FAFC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M194 244l46 38-46 38" stroke="#5865F2" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="M262 320h56" stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
     </g>
-  </g>
+  </svg>
 
   <text x="400" y="366" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="48" font-weight="800" letter-spacing="1" fill="#F8FAFC">Hatch</text>
   <text x="400" y="402" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="500" letter-spacing="2" fill="#94A3B8">INITIALIZING SECURE WORKSPACE...</text>

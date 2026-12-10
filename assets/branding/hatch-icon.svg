@@ -1,15 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- Hatch app icon: a hatch with its lid open and a terminal prompt inside -->
-  <g>
-    <rect x="24" y="24" width="464" height="464" rx="108" fill="#10182B" stroke="#1E293B" stroke-width="8"/>
-    <g transform="translate(0, 8)">
-      <!-- Hatch body -->
-      <rect x="128" y="176" width="256" height="208" rx="44" fill="#151F35" stroke="#5865F2" stroke-width="28"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="85 78 340 340" fill="none">
+  <!-- Hatch logo: a hatch with its lid open and a terminal prompt inside. No background. -->
+  <g transform="translate(0, 8)">
+      <!-- Hatch body: outline only, transparent inside -->
+      <rect x="128" y="176" width="256" height="208" rx="44" stroke="#5865F2" stroke-width="28"/>
       <!-- Lid, hinged on the left and swung open -->
       <rect x="110" y="146" width="288" height="40" rx="20" fill="#00C2FF" transform="rotate(-13 130 166)"/>
       <!-- Terminal prompt -->
-      <path d="M194 244l46 38-46 38" stroke="#F8FAFC" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M194 244l46 38-46 38" stroke="#5865F2" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="M262 320h56" stroke="#00C2FF" stroke-width="28" stroke-linecap="round"/>
     </g>
-  </g>
 </svg>
