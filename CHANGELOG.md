@@ -2,6 +2,10 @@
 
 All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 
+## [0.2.1] - 2026-12-10
+### Changed
+- The Hatch logo no longer has a square background: app icons, in-app logo, banner and splash show just the outlined hatch on a transparent background.
+
 ## [0.2.0] - 2026-12-10
 ### Added
 - Session groups in the sidebar
