@@ -159,10 +159,17 @@ export function Header({
                 drag?.sessionId === tab.sessionId ? "opacity-40" : ""
               } ${
                 active
-                  ? "bg-nex-card text-nex-text shadow-sm ring-1 ring-nex-border"
+                  ? "bg-nex-primary/10 text-nex-text shadow-sm ring-1 ring-nex-primary/30"
                   : "text-nex-muted hover:bg-nex-card/60 hover:text-nex-text"
               }`}
             >
+              {/* The current tab: a short accent line along its bottom edge. */}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-nex-primary"
+                />
+              )}
               {insertAt === index && indicator("left")}
               {insertAt === tabs.length && index === tabs.length - 1 && indicator("right")}
               <button

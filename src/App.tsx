@@ -26,6 +26,7 @@ import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { themeTransition, trackSessionCardClicks, viewTransition } from "@/lib/motion";
 import { toast } from "@/lib/toast";
+import { forgetServerFeed } from "@/components/terminal/useServerFeeds";
 import { AnimatePresence, motion } from "motion/react";
 import { FadePresence } from "@/components/common/Motion";
 import { Toaster } from "@/components/common/Toaster";
@@ -442,6 +443,7 @@ export function App() {
 
   const handleTabStatusChange = useCallback(
     (sessionId: string, status: SessionStatus, errorMessage?: string) => {
+      if (status === "disconnected" || status === "error") forgetServerFeed(sessionId);
       setTabs((prev) =>
         prev.map((t) =>
           t.sessionId === sessionId ? { ...t, status, errorMessage: errorMessage ?? t.errorMessage } : t
@@ -539,6 +541,7 @@ export function App() {
         await api.closeSshSession(sessionId).catch(() => undefined);
       }
       quickPayloads.current.delete(sessionId);
+      forgetServerFeed(sessionId);
       const next = tabs.filter((t) => t.sessionId !== sessionId);
       setTabs(next);
       setPaneState((prev) =>
