@@ -42,6 +42,10 @@
   * {
     @apply border-nex-border;
   }
+  /* The page background follows the theme from the first paint (the window itself is dark, see tauri.conf.json). */
+  html {
+    @apply bg-nex-bg;
+  }
   body {
     @apply bg-nex-bg text-nex-text font-sans overflow-hidden antialiased;
   }
