@@ -6,7 +6,9 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
 import type { ITheme } from "@xterm/xterm";
+import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronUp, Copy, Radio, Search, Trash2, X, Zap } from "lucide-react";
+import { Logo } from "@/components/layout/Logo";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { copyText, pasteText } from "@/lib/clipboard";
 import { PANE_GRID, type PaneState } from "@/lib/paneLayout";
@@ -343,9 +345,7 @@ function XTermPane({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col bg-nex-bg ${
-        broadcastRole === "on" ? "ring-1 ring-inset ring-nex-warning/50" : ""
-      }`}
+      className={`relative flex h-full min-h-0 flex-col bg-nex-bg ${broadcastRole === "on" ? "broadcast-glow" : ""}`}
     >
       {searchOpen && (
         <div className="flex animate-slide-down items-center gap-2 border-b border-nex-border bg-nex-sidebar px-3 py-1.5 text-xs">
@@ -503,6 +503,22 @@ function XTermPane({
         </div>
       </div>
       <div ref={containerRef} className="min-h-0 flex-1 py-1.5 pl-2.5" />
+      <AnimatePresence>
+        {tab.status === "connecting" && (
+          <motion.div
+            key="connecting"
+            className="pointer-events-none absolute inset-x-0 bottom-0 top-7 z-10 flex flex-col items-center justify-center gap-3 bg-nex-bg/75 backdrop-blur-[2px]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.25 } }}
+          >
+            <Logo className="h-12 w-12" motion="connecting" />
+            <span className="text-xs text-nex-muted">
+              Connecting to <span className="font-mono text-nex-text">{tab.username}@{tab.host}</span>…
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -724,7 +740,8 @@ export function TerminalWorkspace({
           return (
             <div
               key={tab.sessionId}
-              className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0"}
+              // Going from hidden to shown restarts the CSS animation, so a pane fades in as it appears.
+              className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0 animate-pane-in"}
               style={cell ? { gridColumn: cell.column, gridRow: cell.row } : undefined}
               data-pane-slot={slot === -1 ? undefined : slot}
               onMouseDown={() => slot !== -1 && onFocusPane(slot)}
@@ -757,7 +774,7 @@ export function TerminalWorkspace({
           id === null ? (
             <div
               key={`empty-${slot}`}
-              className="relative min-h-0 min-w-0"
+              className="relative min-h-0 min-w-0 animate-pane-in"
               style={{ gridColumn: grid.cells[slot].column, gridRow: grid.cells[slot].row }}
               data-pane-slot={slot}
               onMouseDown={() => onFocusPane(slot)}

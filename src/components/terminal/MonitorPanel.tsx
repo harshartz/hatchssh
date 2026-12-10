@@ -13,6 +13,7 @@ import {
   type StatsRates,
 } from "@/lib/monitor";
 import type { ServerStats, TerminalTab } from "@/types/nexssh";
+import { AnimatedNumber } from "@/components/common/Motion";
 
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
@@ -365,7 +366,7 @@ function Gauge({
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="text-xl font-bold tabular-nums leading-none">
-            {percent === null ? "—" : `${percent.toFixed(0)}`}
+            {percent === null ? "—" : <AnimatedNumber value={percent} />}
             {percent !== null && <span className="text-xs font-semibold text-nex-muted">%</span>}
           </span>
         </div>
@@ -395,7 +396,9 @@ function LoadBars({ load, cores }: { load: [number, number, number]; cores: numb
             <div key={labels[i]} title={`${labels[i]} load ${l.toFixed(2)}`}>
               <div className="mb-1 flex items-baseline justify-between text-[11px]">
                 <span className="text-nex-muted">{labels[i]}</span>
-                <span className="font-semibold tabular-nums">{l.toFixed(2)}</span>
+                <span className="font-semibold tabular-nums">
+                  <AnimatedNumber value={l} format={(v) => v.toFixed(2)} />
+                </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-nex-bg">
                 <div
@@ -434,7 +437,11 @@ function Meter({
         <span className="ml-auto shrink-0 tabular-nums text-nex-muted">
           {formatBytes(used)} / {formatBytes(total)}
         </span>
-        {showPercent && <span className="w-9 shrink-0 text-right font-semibold tabular-nums">{pct.toFixed(0)}%</span>}
+        {showPercent && (
+          <span className="w-9 shrink-0 text-right font-semibold tabular-nums">
+            <AnimatedNumber value={pct} format={(v) => `${v.toFixed(0)}%`} />
+          </span>
+        )}
       </div>
       <div
         className="h-2 overflow-hidden rounded-full bg-nex-bg"

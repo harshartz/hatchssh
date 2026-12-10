@@ -14,6 +14,7 @@ import {
 import { isTauriRuntime } from "@/lib/tauri";
 import type { AppSettings, KnownHostRecord, VaultStatus } from "@/types/nexssh";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
+import { useHomeBackground } from "@/lib/preferences";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -38,6 +39,7 @@ export function SettingsView({
   onImportBackup,
   onDeleteKnownHost,
 }: SettingsViewProps) {
+  const [homeBackground, setHomeBackground] = useHomeBackground();
   const [form, setForm] = useState<AppSettings>(settings);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -163,6 +165,25 @@ export function SettingsView({
           {errorNotice}
         </div>
       )}
+
+      <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-nex-text">Appearance</h2>
+        <label className="flex items-start gap-2 text-xs text-nex-text">
+          <input
+            type="checkbox"
+            checked={homeBackground}
+            onChange={(e) => setHomeBackground(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-nex-border bg-nex-bg"
+          />
+          <span>
+            Animated home screen background
+            <span className="block text-nex-muted">
+              A slowly turning 3D network behind the home screen. It only runs while the home screen is open, and
+              stops when your system asks for reduced motion. Takes effect right away.
+            </span>
+          </span>
+        </label>
+      </section>
 
       <section className="rounded-xl border border-nex-border bg-nex-card p-5 space-y-4">
         <h2 className="text-sm font-semibold text-nex-text">Terminal</h2>

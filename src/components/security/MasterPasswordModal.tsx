@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Lock, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { Logo } from "@/components/layout/Logo";
 
 interface MasterPasswordModalProps {
   onUnlock: (password: string) => Promise<void>;
@@ -35,9 +36,8 @@ export function MasterPasswordModal({ onUnlock }: MasterPasswordModalProps) {
         className="w-full max-w-md rounded-2xl border border-nex-border bg-nex-card p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-nex-primary/20 text-nex-accent">
-            <Lock className="h-5 w-5" />
-          </div>
+          {/* The lid swings open on arrival and keeps working while the vault decrypts. */}
+          <Logo className="h-10 w-10 shrink-0" motion={submitting ? "connecting" : "open"} />
           <div>
             <h2 className="text-base font-bold text-nex-text">Hatch Vault Locked</h2>
             <p className="text-xs text-nex-muted">

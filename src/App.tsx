@@ -24,6 +24,8 @@ import { SnippetsView } from "@/components/views/SnippetsView";
 import { HistoryView } from "@/components/views/HistoryView";
 import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
+import { trackSessionCardClicks, viewTransition } from "@/lib/motion";
+import { FadePresence } from "@/components/common/Motion";
 import {
   INITIAL_PANES,
   activeSession,
@@ -99,7 +101,12 @@ const DEFAULT_VAULT_STATUS: VaultStatus = {
 };
 
 export function App() {
-  const [section, setSection] = useState<NavSection>("home");
+  const [section, setSectionRaw] = useState<NavSection>("home");
+  /** Change screens with an animated view transition; opening the terminal zooms out of the clicked session. */
+  const setSection = useCallback((next: NavSection) => {
+    viewTransition(() => setSectionRaw(next), next === "terminal" ? { zoomTo: "terminal-stage" } : {});
+  }, []);
+  useEffect(() => trackSessionCardClicks(), []);
   const [connections, setConnections] = useState<ConnectionProfile[]>([]);
   const [groups, setGroups] = useState<ServerGroup[]>([]);
   const [sshKeys, setSshKeys] = useState<SshKeyRecord[]>([]);
@@ -284,15 +291,21 @@ export function App() {
 
   /** Register a new tab and show it: in `pane` when given, else the next free pane. */
   const addTab = (tab: TerminalTab, pane?: number) => {
-    setTabs((prev) => {
-      // Number repeated titles (duplicates) so tabs stay distinguishable: "web", "web (2)".
-      const titles = new Set(prev.map((t) => t.title));
-      let title = tab.title;
-      for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
-      return [...prev, { ...tab, title }];
-    });
-    setPaneState((prev) => addSession(prev, tab.sessionId, pane));
-    setSection("terminal");
+    // One transition for all three updates, so the old screen is captured before any of them render.
+    viewTransition(
+      () => {
+        setTabs((prev) => {
+          // Number repeated titles (duplicates) so tabs stay distinguishable: "web", "web (2)".
+          const titles = new Set(prev.map((t) => t.title));
+          let title = tab.title;
+          for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
+          return [...prev, { ...tab, title }];
+        });
+        setPaneState((prev) => addSession(prev, tab.sessionId, pane));
+        setSectionRaw("terminal");
+      },
+      { zoomTo: "terminal-stage" }
+    );
   };
 
   const openQuickConnect = (pane?: number) => {
@@ -685,10 +698,10 @@ export function App() {
         )}
 
         <div className="flex min-h-0 flex-1">
-          <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <main className="vt-main relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* Terminals stay mounted underneath other views so sessions keep streaming. */}
             {tabs.length > 0 && (
-              <div className={terminalVisible ? "h-full animate-fade-in" : "hidden"}>
+              <div id="terminal-stage" className={terminalVisible ? "vt-fallback h-full animate-fade-in" : "hidden"}>
                 <TerminalWorkspace
                   tabs={tabs}
                   paneState={paneState}
@@ -718,7 +731,7 @@ export function App() {
 
             {!terminalVisible && (
               // Keyed by section so each view switch replays the enter animation.
-              <div key={section === "terminal" ? "home" : section} className="h-full animate-view-in">
+              <div key={section === "terminal" ? "home" : section} className="vt-fallback h-full animate-view-in">
                 {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
                   <HomeView
                     connections={connections}
@@ -843,7 +856,7 @@ export function App() {
         </div>
       </div>
 
-      {modalOpen && (
+      <FadePresence show={modalOpen}>
         <ConnectionModal
           initial={editingProfile}
           groups={groups}
@@ -858,38 +871,39 @@ export function App() {
             return `${res.message} (${res.latencyMs} ms)`;
           }}
         />
-      )}
+      </FadePresence>
 
-      {groupModal !== undefined && (
+      <FadePresence show={groupModal !== undefined}>
         <GroupModal
-          initial={groupModal}
+          initial={groupModal ?? null}
           onClose={() => setGroupModal(undefined)}
           onSave={handleSaveGroup}
         />
-      )}
+      </FadePresence>
 
       {drag && <DragGhost drag={drag} hint={dragHint} />}
 
       <ConfirmHost />
 
-      {sessionSearchOpen && (
+      <FadePresence show={sessionSearchOpen}>
         <SessionSearch
           connections={connections}
           openConnectionIds={openConnectionIds}
           onConnect={(p, forceNew) => void handleConnect(p, { forceNew })}
           onClose={() => setSessionSearchOpen(false)}
         />
-      )}
+      </FadePresence>
 
-      {quickConnectOpen && (
+      <FadePresence show={quickConnectOpen}>
         <QuickConnectModal
           defaultPort={settings.defaultSshPort}
           onClose={() => setQuickConnectOpen(false)}
           onConnect={(payload, save) => handleQuickConnect(payload, save, quickConnectPane)}
         />
-      )}
+      </FadePresence>
 
-      {hostKeyPrompt && (
+      <FadePresence show={hostKeyPrompt !== null}>
+        {hostKeyPrompt && (
         <HostKeyModal
           prompt={hostKeyPrompt}
           onDecision={async (trust) => {
@@ -898,16 +912,17 @@ export function App() {
             await loadWorkspace();
           }}
         />
-      )}
+        )}
+      </FadePresence>
 
-      {showVaultLockScreen && (
+      <FadePresence show={showVaultLockScreen}>
         <MasterPasswordModal
           onUnlock={async (password) => {
             const status = await api.unlockVault(password);
             setVaultStatus(status);
           }}
         />
-      )}
+      </FadePresence>
     </div>
   );
 }

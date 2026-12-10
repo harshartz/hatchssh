@@ -297,14 +297,16 @@ function FilePane({
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading…
               </div>
             )}
-            {entries.map((entry) => (
+            {entries.map((entry, i) => (
               <div
                 key={entry.path}
+                // Opening a folder cascades its rows in; only the first screenful waits its turn.
+                style={{ animationDelay: `${Math.min(i, 16) * 12}ms` }}
                 onDoubleClick={() => {
                   if (entry.isDir) onNavigate(entry.path);
                   else if (transfer.enabled) transfer.onTransfer([entry]);
                 }}
-                className={`group flex select-none items-center justify-between px-3 py-1.5 ${
+                className={`group flex animate-row-in select-none items-center justify-between px-3 py-1.5 ${
                   selected.has(entry.path) ? "bg-nex-primary/15" : "hover:bg-nex-bg/50"
                 }`}
               >
@@ -828,7 +830,7 @@ export function SftpView({ connections, transfers: initialTransfers }: SftpViewP
                   ) : (
                     <div className="mt-1 ml-5 h-1 overflow-hidden rounded-full bg-nex-bg">
                       <div
-                        className={`h-full rounded-full bg-nex-primary transition-[width] duration-200 ${pct === null ? "w-1/3 animate-pulse" : ""}`}
+                        className={`h-full rounded-full bg-nex-primary transition-[width] duration-200 ${pct === null ? "w-1/3 animate-pulse" : "progress-shimmer"}`}
                         style={pct === null ? undefined : { width: `${pct}%` }}
                       />
                     </div>

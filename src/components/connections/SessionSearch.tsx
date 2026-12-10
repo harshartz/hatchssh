@@ -112,6 +112,9 @@ export function SessionSearch({ connections, openConnectionIds, onConnect, onClo
                 <li
                   key={c.id}
                   id={`session-search-${c.id}`}
+                  data-session-card
+                  // Results cascade in; later ones skip the delay so long lists never feel slow.
+                  style={{ animationDelay: `${Math.min(i, 8) * 18}ms` }}
                   role="option"
                   aria-selected={i === selected}
                   onMouseMove={() => setSelected(i)}
@@ -119,7 +122,7 @@ export function SessionSearch({ connections, openConnectionIds, onConnect, onClo
                     e.preventDefault();
                     choose(c, e.shiftKey);
                   }}
-                  className={`mx-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                  className={`mx-1 flex animate-row-in cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
                     i === selected ? "bg-nex-primary/15 text-nex-text" : "text-nex-text/90"
                   }`}
                 >

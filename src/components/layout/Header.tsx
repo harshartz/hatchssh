@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -125,19 +126,27 @@ export function Header({
         <Home className="h-4 w-4" />
       </button>
 
-      <div
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
+      <motion.div
+        layoutScroll
+        className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1"
         role="tablist"
         data-tab-strip
       >
+        {/* popLayout: a closing tab leaves the row at once, so its neighbours slide over while it fades. */}
+        <AnimatePresence mode="popLayout" initial={false}>
         {tabs.map((tab, index) => {
           const active = terminalVisible && tab.sessionId === activeTabId;
           const slot = panes.indexOf(tab.sessionId);
           const onScreen = terminalVisible && slot !== -1;
           const failed = tab.status === "error" || tab.status === "disconnected";
           return (
-            <div
+            <motion.div
               key={tab.sessionId}
+              layout="position"
+              initial={{ opacity: 0, y: -4, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.12 } }}
+              transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
               role="tab"
               aria-selected={active}
               data-tab-index={index}
@@ -146,7 +155,7 @@ export function Header({
                 e.preventDefault();
                 setMenu({ x: e.clientX, y: e.clientY, sessionId: tab.sessionId });
               }}
-              className={`group relative flex shrink-0 animate-tab-in items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition ${
+              className={`group relative flex shrink-0 items-center gap-2 rounded-md py-1 pl-2.5 pr-1 text-xs transition-colors ${
                 drag?.sessionId === tab.sessionId ? "opacity-40" : ""
               } ${
                 active
@@ -203,19 +212,23 @@ export function Header({
               >
                 <X className="h-3.5 w-3.5" />
               </button>
-            </div>
+            </motion.div>
           );
         })}
-        <button
+        </AnimatePresence>
+        <motion.button
+          layout="position"
+          transition={{ type: "spring", stiffness: 520, damping: 38, mass: 0.7 }}
           type="button"
           onClick={onNewTab}
           aria-label="New connection"
           title="Quick Connect (Ctrl+Shift+T)"
-          className={iconBtn}
+          // transition-colors: Motion owns `transform` here, so CSS must not transition it.
+          className={`${iconBtn} transition-colors`}
         >
           <Plus className="h-4 w-4" />
-        </button>
-      </div>
+        </motion.button>
+      </motion.div>
 
       <div className="flex shrink-0 items-center gap-0.5">
         {terminalVisible && (

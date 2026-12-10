@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { LucideIcon } from "lucide-react";
 import {
   ChevronRight,
@@ -170,9 +171,10 @@ export function Sidebar({
   const renderItem = (c: ConnectionProfile) => {
     const open = openConnectionIds.has(c.id);
     return (
-      <li key={c.id} className="group relative">
+      <li key={c.id} className="group relative animate-row-in">
         <button
           type="button"
+          data-session-card
           onClick={() => onConnect(c)}
           onContextMenu={(e) => openItemMenu(e, c)}
           title={`Connect to ${c.username}@${c.host}:${c.port}`}
@@ -356,10 +358,16 @@ export function Sidebar({
                       </button>
                     </div>
                   </div>
+                  <AnimatePresence initial={false}>
                   {isOpen && (
-                    <ul
-                      className="ml-[15px] border-l pl-1.5"
+                    <motion.ul
+                      key="members"
+                      className="ml-[15px] overflow-hidden border-l pl-1.5"
                       style={{ borderColor: `${g.color}55` }}
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     >
                       {members.length === 0 ? (
                         <li className="px-2.5 py-1.5 text-[12px] italic text-nex-muted/80">
@@ -368,8 +376,9 @@ export function Sidebar({
                       ) : (
                         members.map(renderItem)
                       )}
-                    </ul>
+                    </motion.ul>
                   )}
+                  </AnimatePresence>
                 </div>
               );
             })}
