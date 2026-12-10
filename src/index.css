@@ -393,14 +393,14 @@
 
 /* ---- Launch splash ------------------------------------------------------ */
 
-/* Dots link up into the logo (LaunchSplash.tsx); at 760ms the drawn logo lights up,
-   at 1100ms the splash fades into the app (done by 1520ms). */
+/* Dots link up into the logo (LaunchSplash.tsx); at 1000ms the drawn logo lights up and
+   holds for a second; at 2050ms the splash fades into the app (done by 2500ms). */
 .launch-splash {
-  animation: splash-fade 420ms ease-in 1100ms forwards;
+  animation: splash-fade 450ms ease-in 2050ms forwards;
 }
 .launch-splash-logo {
   opacity: 0;
-  animation: splash-glow 300ms ease-out 760ms forwards;
+  animation: splash-glow 450ms ease-out 1000ms forwards;
 }
 @keyframes splash-fade {
   to { opacity: 0; visibility: hidden; }

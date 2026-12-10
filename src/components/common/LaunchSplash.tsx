@@ -3,14 +3,14 @@ import { Logo } from "@/components/layout/Logo";
 import { prefersReducedMotion } from "@/lib/motion";
 
 /** The whole splash, including its fade-out (see `.launch-splash` in index.css). */
-const TOTAL_MS = 1520;
+const TOTAL_MS = 2500;
 /** Dots fly in over this long (each with a small random delay). */
-const FLY_MS = 650;
+const FLY_MS = 900;
 /** Links between dots fade in from here. */
-const LINK_FROM_MS = 350;
+const LINK_FROM_MS = 500;
 /** Dots and links fade out from here, as the drawn logo lights up. */
-const DOTS_FADE_FROM_MS = 900;
-const DOTS_FADE_MS = 300;
+const DOTS_FADE_FROM_MS = 1150;
+const DOTS_FADE_MS = 350;
 
 /**
  * Startup moment: glowing dots fly in from the edges and link up into the
@@ -107,7 +107,7 @@ function flyIntoLogo(canvas: HTMLCanvasElement, logo: HTMLElement): () => void {
   const dots = logoPoints().map((p, i, all) => {
     const [tx, ty] = toScreen(p);
     const angle = (i / all.length) * Math.PI * 2 + Math.random() * 0.4;
-    return { sx: W / 2 + Math.cos(angle) * reach, sy: H / 2 + Math.sin(angle) * reach, tx, ty, delay: Math.random() * 180 };
+    return { sx: W / 2 + Math.cos(angle) * reach, sy: H / 2 + Math.sin(angle) * reach, tx, ty, delay: Math.random() * 220 };
   });
   const linkDistance = 46 * scale * 3.2;
   const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
