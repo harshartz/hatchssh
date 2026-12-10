@@ -1,4 +1,4 @@
-# NEXSSH Architecture Specification
+# Hatch Architecture Specification
 
 **Tagline:** *One Gateway. All Your Servers.*  
 **Stack:** Tauri 2 · Rust · React 18 · TypeScript · Vite · Tailwind CSS · xterm.js · SQLite · `russh` / `russh-sftp` · Linux Secret Service
@@ -7,7 +7,7 @@
 
 ## 1. System Overview
 
-NEXSSH separates UI presentation from privileged SSH, cryptographic, and filesystem operations across Tauri 2's typed IPC boundary:
+Hatch separates UI presentation from privileged SSH, cryptographic, and filesystem operations across Tauri 2's typed IPC boundary:
 
 ```text
 +-------------------------------------------------------------------+

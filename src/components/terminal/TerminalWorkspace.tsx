@@ -227,7 +227,7 @@ function XTermPane({
     });
 
     term.writeln(
-      `\x1b[36m[NEXSSH]\x1b[0m Target: ${tab.username}@${tab.host} (${initialStatusRef.current})`
+      `\x1b[36m[Hatch]\x1b[0m Target: ${tab.username}@${tab.host} (${initialStatusRef.current})`
     );
     if (initialErrorRef.current) {
       term.writeln(`\x1b[31m[Error]\x1b[0m ${initialErrorRef.current}`);

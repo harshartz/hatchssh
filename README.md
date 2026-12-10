@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/branding/nexssh-banner.svg" alt="NEXSSH — One Gateway. All Your Servers." width="100%" />
+  <img src="assets/branding/hatch-banner.svg" alt="Hatch — One Gateway. All Your Servers." width="100%" />
 </p>
 
-# NEXSSH
+# Hatch
 
 **One Gateway. All Your Servers.**
 
-NEXSSH is a modern, minimal desktop SSH client built with **Tauri 2**, **Rust**, **React** and **xterm.js**. It runs on Linux, macOS and Windows.
+Hatch is a modern, minimal desktop SSH client built with **Tauri 2**, **Rust**, **React** and **xterm.js**. It runs on Linux, macOS and Windows.
 
 > **Status:** early development (v0.x). Expect rough edges and breaking changes.
 
@@ -15,19 +15,19 @@ NEXSSH is a modern, minimal desktop SSH client built with **Tauri 2**, **Rust**,
 **Linux and macOS**
 
 ```bash
-curl -fsSL https://github.com/harshartz/nexssh/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/harshartz/hatchssh/releases/latest/download/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://github.com/harshartz/nexssh/releases/latest/download/install.ps1 | iex
+irm https://github.com/harshartz/hatchssh/releases/latest/download/install.ps1 | iex
 ```
 
 Then check the installed version:
 
 ```bash
-nexssh --version
+hatchssh --version
 ```
 
 | System | What gets installed |
@@ -35,8 +35,8 @@ nexssh --version
 | Debian / Ubuntu / Mint | `.deb` via `apt` (x86_64, arm64) |
 | Fedora / RHEL / openSUSE | `.rpm` via `dnf` / `yum` / `zypper` |
 | Other Linux (Arch, etc.) | AppImage in `~/.local/bin` (no root needed) |
-| macOS 11+ (Intel and Apple Silicon) | `NEXSSH.app` in `/Applications`, `nexssh` on your PATH |
-| Windows 10 / 11 | Per-user install in `%LOCALAPPDATA%\NEXSSH`, added to PATH |
+| macOS 11+ (Intel and Apple Silicon) | `Hatch.app` in `/Applications`, `hatchssh` on your PATH |
+| Windows 10 / 11 | Per-user install in `%LOCALAPPDATA%\Hatch`, added to PATH |
 
 Every download is verified against the release's `SHA256SUMS.txt`.
 
@@ -44,27 +44,31 @@ Every download is verified against the release's `SHA256SUMS.txt`.
 
 ```bash
 # Install a specific version
-curl -fsSL https://github.com/harshartz/nexssh/releases/latest/download/install.sh | bash -s -- --version v0.1.0
+curl -fsSL https://github.com/harshartz/hatchssh/releases/latest/download/install.sh | bash -s -- --version v0.2.0
 
 # Force the AppImage on Linux
-curl -fsSL https://github.com/harshartz/nexssh/releases/latest/download/install.sh | bash -s -- --method appimage
+curl -fsSL https://github.com/harshartz/hatchssh/releases/latest/download/install.sh | bash -s -- --method appimage
 
 # Uninstall
-curl -fsSL https://github.com/harshartz/nexssh/releases/latest/download/install.sh | bash -s -- --uninstall
+curl -fsSL https://github.com/harshartz/hatchssh/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
-On Windows, set `$env:NEXSSH_VERSION = "v0.1.0"` or `$env:NEXSSH_UNINSTALL = "1"` before running the PowerShell command.
+On Windows, set `$env:HATCH_VERSION = "v0.2.0"` or `$env:HATCH_UNINSTALL = "1"` before running the PowerShell command.
 
 ### Version and updates
 
 ```bash
-nexssh --version        # print the installed version
-nexssh check-update     # check GitHub for a newer release
-nexssh update           # install the latest release
-nexssh --help           # all commands
+hatchssh --version      # print the installed version
+hatchssh check-update   # check GitHub for a newer release
+hatchssh update         # install the latest release
+hatchssh --help         # all commands
 ```
 
 You can also find the version in the app under **Settings**.
+
+### Upgrading from NEXSSH
+
+Hatch was called NEXSSH before v0.2.0. To upgrade, run `nexssh update` once, or run the install command above. Either one installs Hatch and removes NEXSSH. Your saved sessions, keys and passwords are kept. From then on, the command is `hatchssh`.
 
 ## Features
 
@@ -106,8 +110,8 @@ sudo apt install -y build-essential curl wget file patchelf pkg-config libwebkit
 Then:
 
 ```bash
-git clone https://github.com/harshartz/nexssh.git
-cd nexssh
+git clone https://github.com/harshartz/hatchssh.git
+cd hatchssh
 npm install
 npx tauri dev      # run in development mode
 npx tauri build    # build installable packages

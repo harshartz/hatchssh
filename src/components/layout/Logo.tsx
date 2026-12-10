@@ -1,18 +1,35 @@
+/** Hatch mark: a hatch with its lid swung open and a terminal prompt inside. */
 export function Logo({ className = "h-7 w-7" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-      <path
-        d="M32 6L54 19V45L32 58L10 45V19L32 6Z"
-        strokeWidth="4"
-        className="fill-nex-card stroke-nex-accent"
-      />
-      <path
-        d="M21 25L30 32L21 39M33 39H43"
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="stroke-nex-text"
-      />
+    <svg viewBox="94 84 324 324" className={className} fill="none" aria-hidden="true">
+      <g transform="translate(0, 8)">
+        <rect
+          x="128"
+          y="176"
+          width="256"
+          height="208"
+          rx="44"
+          strokeWidth="28"
+          className="fill-nex-card stroke-nex-primary"
+        />
+        <rect
+          x="110"
+          y="146"
+          width="288"
+          height="40"
+          rx="20"
+          transform="rotate(-13 130 166)"
+          className="fill-nex-accent"
+        />
+        <path
+          d="M194 244l46 38-46 38"
+          strokeWidth="28"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="stroke-nex-text"
+        />
+        <path d="M262 320h56" strokeWidth="28" strokeLinecap="round" className="stroke-nex-accent" />
+      </g>
     </svg>
   );
 }

@@ -31,7 +31,7 @@ export function isTauriRuntime(): boolean {
 async function safeInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error(
-      `Tauri backend unavailable (command "${command}"). Launch NEXSSH via "npx tauri dev" or the installed desktop binary.`
+      `Tauri backend unavailable (command "${command}"). Launch Hatch via "npx tauri dev" or the installed desktop binary.`
     );
   }
   return invoke<T>(command, args);

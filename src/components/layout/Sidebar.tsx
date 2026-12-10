@@ -243,7 +243,7 @@ export function Sidebar({
         >
           <Logo className="h-7 w-7" />
           <span className="text-[16px] font-bold tracking-wide text-nex-text">
-            NEX<span className="text-nex-accent">SSH</span>
+            Hatch
           </span>
         </button>
         <div className="flex items-center gap-0.5">

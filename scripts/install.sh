@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NEXSSH installer for Linux and macOS.
+# Hatch installer for Linux and macOS.
 #
 #   curl -fsSL https://github.com/__GITHUB_REPO__/releases/latest/download/install.sh | bash
 #
@@ -7,23 +7,32 @@
 #   --version <tag>     Install a specific release tag (default: latest)
 #   --method <m>        Linux only: deb | rpm | appimage (default: auto-detect)
 #   --force             Reinstall even if this version is already installed
-#   --uninstall         Remove NEXSSH
-#   --launch            Start NEXSSH after installing
+#   --uninstall         Remove Hatch
+#   --launch            Start Hatch after installing
 #   --repo <owner/repo> Install from another GitHub repository
-# Environment equivalents: NEXSSH_VERSION, NEXSSH_METHOD, NEXSSH_REPO.
-# NEXSSH_DOWNLOAD_BASE overrides the asset URL prefix (mirrors / testing; requires --version).
+# Environment equivalents: HATCH_VERSION, HATCH_METHOD, HATCH_REPO.
+# HATCH_DOWNLOAD_BASE overrides the asset URL prefix (mirrors / testing; requires --version).
+#
+# Hatch was called NEXSSH before v0.2.0. Installing over an NEXSSH install replaces it;
+# saved sessions and passwords are kept (the app data location did not change).
 
 set -euo pipefail
 
-REPO="${NEXSSH_REPO:-__GITHUB_REPO__}"
-VERSION="${NEXSSH_VERSION:-latest}"
-METHOD="${NEXSSH_METHOD:-auto}"
+# NEXSSH_* names are still read so older docs and scripts keep working.
+REPO="${HATCH_REPO:-${NEXSSH_REPO:-__GITHUB_REPO__}}"
+VERSION="${HATCH_VERSION:-${NEXSSH_VERSION:-latest}}"
+METHOD="${HATCH_METHOD:-${NEXSSH_METHOD:-auto}}"
+DOWNLOAD_BASE="${HATCH_DOWNLOAD_BASE:-${NEXSSH_DOWNLOAD_BASE:-}}"
 FORCE=false
 UNINSTALL=false
 LAUNCH=false
 
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nexssh"
+BIN_NAME="hatchssh"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hatch"
 RECEIPT="$DATA_DIR/install-receipt"
+# Installer state written by NEXSSH (pre-rename) releases. App data lives elsewhere.
+LEGACY_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nexssh"
+LEGACY_RECEIPT="$LEGACY_DATA_DIR/install-receipt"
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -37,7 +46,7 @@ while [[ $# -gt 0 ]]; do
     --force)     FORCE=true; shift ;;
     --uninstall) UNINSTALL=true; shift ;;
     --launch)    LAUNCH=true; shift ;;
-    -h|--help)   sed -n '2,15p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+    -h|--help)   sed -n '2,17p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
     *)           die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -57,7 +66,10 @@ need_root() {
   fi
 }
 
-read_receipt() { [[ -f "$RECEIPT" ]] && grep -E "^$1=" "$RECEIPT" | head -1 | cut -d= -f2- || true; }
+read_receipt() { # <key> [receipt-file]
+  local file="${2:-$RECEIPT}"
+  [[ -f "$file" ]] && grep -E "^$1=" "$file" | head -1 | cut -d= -f2- || true
+}
 
 write_receipt() {
   mkdir -p "$DATA_DIR"
@@ -71,7 +83,7 @@ sha256() {
 }
 
 download_base() {
-  if [[ -n "${NEXSSH_DOWNLOAD_BASE:-}" ]]; then echo "${NEXSSH_DOWNLOAD_BASE%/}"
+  if [[ -n "$DOWNLOAD_BASE" ]]; then echo "${DOWNLOAD_BASE%/}"
   elif [[ "$VERSION" == latest ]]; then echo "https://github.com/$REPO/releases/latest/download"
   else echo "https://github.com/$REPO/releases/download/$VERSION"
   fi
@@ -80,7 +92,7 @@ download_base() {
 # Resolve "latest" to a concrete tag by following the release redirect (no API rate limit).
 resolve_tag() {
   if [[ "$VERSION" != latest ]]; then echo "$VERSION"; return; fi
-  [[ -z "${NEXSSH_DOWNLOAD_BASE:-}" ]] || die "NEXSSH_DOWNLOAD_BASE requires --version <tag>"
+  [[ -z "$DOWNLOAD_BASE" ]] || die "HATCH_DOWNLOAD_BASE requires --version <tag>"
   local url
   url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")" \
     || die "could not reach https://github.com/$REPO/releases"
@@ -106,6 +118,12 @@ fetch_verified() { # <asset> <dest-dir>
   fi
 }
 
+remove_rpm() { # <package>
+  if command -v dnf >/dev/null; then $SUDO dnf remove -y "$1" </dev/null
+  elif command -v zypper >/dev/null; then $SUDO zypper --non-interactive remove "$1" </dev/null
+  else $SUDO rpm -e "$1"; fi
+}
+
 # ---------- platform detection ----------
 
 OS="$(uname -s)"
@@ -115,31 +133,69 @@ case "$(uname -m)" in
   *) die "unsupported CPU architecture: $(uname -m)" ;;
 esac
 
+# ---------- NEXSSH (pre-rename) cleanup ----------
+
+# Removes what an NEXSSH release installed. Never touches app data or the keyring.
+remove_legacy() {
+  [[ -f "$LEGACY_RECEIPT" ]] || return 0
+  local method package path link
+  method="$(read_receipt method "$LEGACY_RECEIPT")"
+  package="$(read_receipt package "$LEGACY_RECEIPT")"
+  path="$(read_receipt path "$LEGACY_RECEIPT")"
+  say "Removing the old NEXSSH install"
+  case "$method" in
+    deb)
+      # Usually already gone: the Hatch package declares Conflicts/Replaces: nexssh.
+      if dpkg-query -W -f '${Status}' "${package:-nexssh}" 2>/dev/null | grep -q "ok installed"; then
+        need_root; $SUDO apt-get remove -y "${package:-nexssh}" </dev/null
+      fi ;;
+    rpm)
+      # Usually already gone: the Hatch package declares Obsoletes: nexssh.
+      if rpm -q "${package:-nexssh}" >/dev/null 2>&1; then
+        need_root; remove_rpm "${package:-nexssh}"
+      fi ;;
+    appimage)
+      rm -f "$HOME/.local/bin/nexssh" "$HOME/.local/share/applications/nexssh.desktop" \
+        "$LEGACY_DATA_DIR/NEXSSH.AppImage" ;;
+    macos)
+      [[ "$path" == */NEXSSH.app ]] && rm -rf "$path"
+      for link in /usr/local/bin/nexssh /opt/homebrew/bin/nexssh "$HOME/.local/bin/nexssh"; do
+        if [[ -L "$link" ]]; then rm -f "$link"; fi
+      done ;;
+    *) warn "unrecognised NEXSSH install method '$method'; remove it by hand if it is still there" ;;
+  esac
+  rm -f "$LEGACY_RECEIPT"
+  rmdir "$LEGACY_DATA_DIR" 2>/dev/null || true
+}
+
 # ---------- uninstall ----------
 
 uninstall() {
-  local method package path
+  if [[ ! -f "$RECEIPT" ]]; then
+    [[ -f "$LEGACY_RECEIPT" ]] || die "no Hatch installation receipt found at $RECEIPT"
+    remove_legacy
+    say "NEXSSH uninstalled. Your saved sessions remain in the app data directory."
+    return
+  fi
+  local method package path link
   method="$(read_receipt method)"; package="$(read_receipt package)"; path="$(read_receipt path)"
   case "$method" in
     deb) need_root; say "Removing $package (apt)"; $SUDO apt-get remove -y "$package" </dev/null ;;
-    rpm)
-      need_root; say "Removing $package (rpm)"
-      if command -v dnf >/dev/null; then $SUDO dnf remove -y "$package" </dev/null
-      elif command -v zypper >/dev/null; then $SUDO zypper --non-interactive remove "$package" </dev/null
-      else $SUDO rpm -e "$package"; fi ;;
+    rpm) need_root; say "Removing $package (rpm)"; remove_rpm "$package" ;;
     appimage)
       say "Removing AppImage"
-      rm -f "$HOME/.local/bin/nexssh" "$HOME/.local/share/applications/nexssh.desktop" "$DATA_DIR/NEXSSH.AppImage" ;;
+      rm -f "$HOME/.local/bin/$BIN_NAME" "$HOME/.local/share/applications/hatch.desktop" "$DATA_DIR/Hatch.AppImage" ;;
     macos)
       say "Removing $path"
       rm -rf "$path"
-      for link in /usr/local/bin/nexssh /opt/homebrew/bin/nexssh "$HOME/.local/bin/nexssh"; do
-        [[ -L "$link" ]] && rm -f "$link"
+      for link in "/usr/local/bin/$BIN_NAME" "/opt/homebrew/bin/$BIN_NAME" "$HOME/.local/bin/$BIN_NAME"; do
+        if [[ -L "$link" ]]; then rm -f "$link"; fi
       done ;;
-    *) die "no NEXSSH installation receipt found at $RECEIPT" ;;
+    *) die "unrecognised install method '$method' in $RECEIPT" ;;
   esac
   rm -f "$RECEIPT"
-  say "NEXSSH uninstalled. Your saved sessions remain in the app data directory."
+  remove_legacy
+  say "Hatch uninstalled. Your saved sessions remain in the app data directory."
 }
 
 if $UNINSTALL; then uninstall; exit 0; fi
@@ -149,11 +205,16 @@ if $UNINSTALL; then uninstall; exit 0; fi
 TAG="$(resolve_tag)"
 VERSION="$TAG" # pin downloads to the resolved tag so all files come from one release
 INSTALLED="$(read_receipt version)"
-if [[ "$INSTALLED" == "$TAG" ]] && ! $FORCE; then
-  say "NEXSSH $TAG is already installed (use --force to reinstall)"
+LEGACY_INSTALLED="$(read_receipt version "$LEGACY_RECEIPT")"
+if [[ "$INSTALLED" == "$TAG" && -z "$LEGACY_INSTALLED" ]] && ! $FORCE; then
+  say "Hatch $TAG is already installed (use --force to reinstall)"
   exit 0
 fi
-say "Installing NEXSSH $TAG for $OS/$ARCH${INSTALLED:+ (replacing $INSTALLED)}"
+if [[ -n "$LEGACY_INSTALLED" && -z "$INSTALLED" ]]; then
+  say "Installing Hatch $TAG for $OS/$ARCH (replacing NEXSSH $LEGACY_INSTALLED; your sessions are kept)"
+else
+  say "Installing Hatch $TAG for $OS/$ARCH${INSTALLED:+ (replacing $INSTALLED)}"
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -168,78 +229,78 @@ install_linux() {
 
   case "$METHOD" in
     deb)
-      local asset="nexssh-linux-$ARCH.deb" pkg
+      local asset="hatch-linux-$ARCH.deb" pkg
       fetch_verified "$asset" "$TMP"
       pkg="$(dpkg-deb -f "$TMP/$asset" Package)"
       need_root
       say "Installing with apt (may ask for your password)"
       $SUDO apt-get install -y "$TMP/$asset" </dev/null
-      write_receipt "$TAG" deb "$pkg" "$(command -v nexssh || echo /usr/bin/nexssh)"
+      write_receipt "$TAG" deb "$pkg" "$(command -v "$BIN_NAME" || echo "/usr/bin/$BIN_NAME")"
       ;;
     rpm)
-      local asset="nexssh-linux-$ARCH.rpm" pkg
+      local asset="hatch-linux-$ARCH.rpm" pkg
       fetch_verified "$asset" "$TMP"
-      pkg="$(rpm -qp --qf '%{NAME}' "$TMP/$asset" 2>/dev/null || echo nexssh)"
+      pkg="$(rpm -qp --qf '%{NAME}' "$TMP/$asset" 2>/dev/null || echo "$BIN_NAME")"
       need_root
       say "Installing RPM (may ask for your password)"
       if command -v dnf >/dev/null; then $SUDO dnf install -y "$TMP/$asset" </dev/null
       elif command -v yum >/dev/null; then $SUDO yum install -y "$TMP/$asset" </dev/null
       else $SUDO zypper --non-interactive install --allow-unsigned-rpm "$TMP/$asset" </dev/null
       fi
-      write_receipt "$TAG" rpm "$pkg" "$(command -v nexssh || echo /usr/bin/nexssh)"
+      write_receipt "$TAG" rpm "$pkg" "$(command -v "$BIN_NAME" || echo "/usr/bin/$BIN_NAME")"
       ;;
     appimage)
-      local asset="nexssh-linux-$ARCH.AppImage" bin="$HOME/.local/bin/nexssh"
+      local asset="hatch-linux-$ARCH.AppImage" bin="$HOME/.local/bin/$BIN_NAME"
       fetch_verified "$asset" "$TMP"
       mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$DATA_DIR"
       chmod 0755 "$TMP/$asset"
       # mv (rename) instead of copying in place, so a running copy is not corrupted.
-      mv -f "$TMP/$asset" "$DATA_DIR/NEXSSH.AppImage"
+      mv -f "$TMP/$asset" "$DATA_DIR/Hatch.AppImage"
       if ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
-        ln -sf "$DATA_DIR/NEXSSH.AppImage" "$bin"
+        ln -sf "$DATA_DIR/Hatch.AppImage" "$bin"
       else
-        warn "libfuse2 not found; NEXSSH will run in extract mode (slower start). Install libfuse2 for best results."
+        warn "libfuse2 not found; Hatch will run in extract mode (slower start). Install libfuse2 for best results."
         rm -f "$bin"
-        printf '#!/bin/sh\nAPPIMAGE_EXTRACT_AND_RUN=1 exec "%s" "$@"\n' "$DATA_DIR/NEXSSH.AppImage" > "$bin"
+        printf '#!/bin/sh\nAPPIMAGE_EXTRACT_AND_RUN=1 exec "%s" "$@"\n' "$DATA_DIR/Hatch.AppImage" > "$bin"
         chmod 0755 "$bin"
       fi
-      cat > "$HOME/.local/share/applications/nexssh.desktop" <<EOF
+      cat > "$HOME/.local/share/applications/hatch.desktop" <<EOF
 [Desktop Entry]
-Name=NEXSSH
+Name=Hatch
 Comment=One Gateway. All Your Servers.
 Exec=$bin
 Terminal=false
 Type=Application
 Categories=Network;Utility;
 EOF
-      write_receipt "$TAG" appimage nexssh "$bin"
+      write_receipt "$TAG" appimage hatchssh "$bin"
       ;;
     *) die "unknown --method '$METHOD' (use deb, rpm or appimage)" ;;
   esac
 }
 
 install_macos() {
-  local asset="nexssh-macos-universal.app.tar.gz" apps="/Applications" bin_dir
+  local asset="hatch-macos-universal.app.tar.gz" apps="/Applications" bin_dir
   fetch_verified "$asset" "$TMP"
   tar -xzf "$TMP/$asset" -C "$TMP"
-  [[ -d "$TMP/NEXSSH.app" ]] || die "archive did not contain NEXSSH.app"
+  [[ -d "$TMP/Hatch.app" ]] || die "archive did not contain Hatch.app"
   # curl downloads are not quarantined, but clear the flag in case a proxy added it.
-  xattr -dr com.apple.quarantine "$TMP/NEXSSH.app" 2>/dev/null || true
+  xattr -dr com.apple.quarantine "$TMP/Hatch.app" 2>/dev/null || true
 
   [[ -w "$apps" ]] || apps="$HOME/Applications"
   mkdir -p "$apps"
-  rm -rf "$apps/NEXSSH.app"
-  mv "$TMP/NEXSSH.app" "$apps/NEXSSH.app"
+  rm -rf "$apps/Hatch.app"
+  mv "$TMP/Hatch.app" "$apps/Hatch.app"
 
-  # Expose the CLI (`nexssh --version`) on PATH without sudo where possible.
+  # Expose the CLI (`hatchssh --version`) on PATH without sudo where possible.
   for bin_dir in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin"; do
     if [[ -d "$bin_dir" && -w "$bin_dir" ]] || [[ "$bin_dir" == "$HOME/.local/bin" ]]; then
       mkdir -p "$bin_dir"
-      ln -sf "$apps/NEXSSH.app/Contents/MacOS/nexssh" "$bin_dir/nexssh"
+      ln -sf "$apps/Hatch.app/Contents/MacOS/$BIN_NAME" "$bin_dir/$BIN_NAME"
       break
     fi
   done
-  write_receipt "$TAG" macos NEXSSH.app "$apps/NEXSSH.app"
+  write_receipt "$TAG" macos Hatch.app "$apps/Hatch.app"
 }
 
 case "$OS" in
@@ -249,17 +310,23 @@ case "$OS" in
   *) die "unsupported operating system: $OS" ;;
 esac
 
-say "NEXSSH $TAG installed."
-if command -v nexssh >/dev/null; then
-  echo "    Version:   $(nexssh --version 2>/dev/null || echo "$TAG")"
-  echo "    Start:     nexssh   (or open NEXSSH from your applications menu)"
-  echo "    Updates:   nexssh check-update  /  nexssh update"
+# Only after the new install succeeded, so a failed download never leaves you with nothing.
+remove_legacy
+
+say "Hatch $TAG installed."
+if [[ -n "$LEGACY_INSTALLED" ]]; then
+  say "NEXSSH is now Hatch. The command is now '$BIN_NAME' (was 'nexssh')."
+fi
+if command -v "$BIN_NAME" >/dev/null; then
+  echo "    Version:   $("$BIN_NAME" --version 2>/dev/null || echo "$TAG")"
+  echo "    Start:     $BIN_NAME   (or open Hatch from your applications menu)"
+  echo "    Updates:   $BIN_NAME check-update  /  $BIN_NAME update"
 else
-  warn "'nexssh' is not on your PATH yet. Add this to your shell profile:"
+  warn "'$BIN_NAME' is not on your PATH yet. Add this to your shell profile:"
   # shellcheck disable=SC2016 # printed literally for the user to paste
   echo '    export PATH="$HOME/.local/bin:$PATH"'
 fi
 
 if $LAUNCH; then
-  nohup nexssh >/dev/null 2>&1 &
+  nohup "$BIN_NAME" >/dev/null 2>&1 &
 fi
