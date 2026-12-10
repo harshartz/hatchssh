@@ -2,7 +2,13 @@
 
 All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-10
+### Added
+- Session groups in the sidebar
+- Search saved sessions and connect (Ctrl+F in full screen)
+- Drag tabs to reorder them, or onto a pane to move or swap them
+- Broadcast keystrokes to every visible pane (Ctrl+Shift+B)
+
 ### Changed
 - Renamed NEXSSH to **Hatch**, with a new logo (a hatch with its lid open and a terminal prompt inside).
 - The command is now `hatchssh` (was `nexssh`); the app installs as `Hatch.app` and in `%LOCALAPPDATA%\Hatch`, and release files are named `hatch-*`. Linux packages are named `hatchssh` (set in `src-tauri/tauri.linux.conf.json`) so they never collide with the Python `hatch` package in Fedora and Debian.
