@@ -650,7 +650,15 @@ export function App() {
     !vaultStatus.unlocked;
 
   const terminalVisible = section === "terminal" && tabs.length > 0;
-  const monitorTab = tabs.find((t) => t.sessionId === activeTabId) ?? null;
+  // The monitor watches every session in a visible pane (all of them at once in a split view).
+  const monitorTabs = useMemo(
+    () =>
+      paneState.panes.flatMap((id) => {
+        const t = id ? tabs.find((x) => x.sessionId === id) : undefined;
+        return t ? [t] : [];
+      }),
+    [paneState.panes, tabs]
+  );
 
   return (
     <div className="flex h-screen w-screen bg-nex-bg text-nex-text">
@@ -896,7 +904,15 @@ export function App() {
                 exit={{ x: "100%", opacity: 0 }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
-                <MonitorPanel tab={monitorTab} onClose={() => setMonitorOpen(false)} />
+                <MonitorPanel
+                  tabs={monitorTabs}
+                  focusedId={activeTabId}
+                  onFocusSession={(id) => {
+                    const slot = paneState.panes.indexOf(id);
+                    if (slot >= 0) handleFocusPane(slot);
+                  }}
+                  onClose={() => setMonitorOpen(false)}
+                />
               </motion.div>
             )}
           </AnimatePresence>
