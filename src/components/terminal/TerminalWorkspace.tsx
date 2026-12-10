@@ -6,10 +6,12 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
 import type { ITheme } from "@xterm/xterm";
-import { ChevronDown, ChevronUp, Copy, Search, Trash2, X, Zap } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Radio, Search, Trash2, X, Zap } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { copyText, pasteText } from "@/lib/clipboard";
 import { PANE_GRID, type PaneState } from "@/lib/paneLayout";
+import { broadcastTargets, isTerminalReport } from "@/lib/broadcast";
+import type { SessionDragState } from "./SessionDrag";
 import type {
   ConnectionProfile,
   SessionStatus,
@@ -86,6 +88,8 @@ interface TerminalWorkspaceProps {
   scrollback: number;
   /** Select-to-copy and right-click-to-paste. */
   copyOnSelect: boolean;
+  /** Keep plain Ctrl+F out of the shell (full screen uses it for session search). */
+  captureCtrlF: boolean;
   onFocusPane: (slot: number) => void;
   onSelectTab: (sessionId: string) => void;
   onShowInPane: (sessionId: string, slot: number) => void;
@@ -94,7 +98,17 @@ interface TerminalWorkspaceProps {
   onDuplicateTab: (sessionId: string) => void;
   onCloseTab: (sessionId: string) => void;
   onTabStatusChange?: (sessionId: string, status: SessionStatus, errorMessage?: string) => void;
+  /** Type into every visible pane at once (MultiExec). */
+  broadcast: boolean;
+  onToggleBroadcast: () => void;
+  /** Session being dragged, if any (for drop highlights). */
+  drag: SessionDragState | null;
+  /** Start dragging a session by its pane title bar. */
+  onPanePointerDown: (e: React.PointerEvent, sessionId: string, label: string) => void;
 }
+
+/** A pane's role while broadcasting: not broadcasting, sending/receiving, or opted out. */
+type BroadcastRole = "off" | "on" | "excluded";
 
 interface XTermPaneProps {
   tab: TerminalTab;
@@ -108,7 +122,13 @@ interface XTermPaneProps {
   fontSize: number;
   scrollback: number;
   copyOnSelect: boolean;
+  captureCtrlF: boolean;
   onTabStatusChange?: (sessionId: string, status: SessionStatus, errorMessage?: string) => void;
+  /** Everything the user types or pastes into this pane. */
+  onInput: (data: string) => void;
+  broadcastRole: BroadcastRole;
+  onToggleReceive: () => void;
+  onHeaderPointerDown: (e: React.PointerEvent) => void;
 }
 
 function XTermPane({
@@ -122,7 +142,12 @@ function XTermPane({
   fontSize,
   scrollback,
   copyOnSelect,
+  captureCtrlF,
   onTabStatusChange,
+  onInput,
+  broadcastRole,
+  onToggleReceive,
+  onHeaderPointerDown,
 }: XTermPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -141,6 +166,10 @@ function XTermPane({
   // Read through a ref so toggling the setting never recreates the terminal.
   const copyOnSelectRef = useRef(copyOnSelect);
   copyOnSelectRef.current = copyOnSelect;
+  const captureCtrlFRef = useRef(captureCtrlF);
+  captureCtrlFRef.current = captureCtrlF;
+  const inputCallbackRef = useRef(onInput);
+  inputCallbackRef.current = onInput;
 
   useEffect(() => {
     if (focused) termRef.current?.focus();
@@ -190,7 +219,10 @@ function XTermPane({
         return false;
       }
       // App-level shortcuts (full screen, monitor) are handled in App; keep them out of the shell.
-      if (e.ctrlKey && e.shiftKey && (e.key === "Enter" || e.key.toUpperCase() === "M")) return false;
+      if (e.ctrlKey && e.shiftKey && (e.key === "Enter" || ["M", "B"].includes(e.key.toUpperCase()))) return false;
+      if (captureCtrlFRef.current && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        return false;
+      }
       return true;
     });
 
@@ -210,11 +242,7 @@ function XTermPane({
     let unlistenOutput: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
 
-    const inputDisp = term.onData((data) => {
-      if (isTauriRuntime()) {
-        void api.sendTerminalInput(tab.sessionId, data);
-      }
-    });
+    const inputDisp = term.onData((data) => inputCallbackRef.current(data));
 
     // Copy-on-select: copy once the mouse selection is finished.
     const onMouseUp = () => {
@@ -314,7 +342,11 @@ function XTermPane({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-nex-bg">
+    <div
+      className={`flex h-full min-h-0 flex-col bg-nex-bg ${
+        broadcastRole === "on" ? "ring-1 ring-inset ring-nex-warning/50" : ""
+      }`}
+    >
       {searchOpen && (
         <div className="flex animate-slide-down items-center gap-2 border-b border-nex-border bg-nex-sidebar px-3 py-1.5 text-xs">
           <Search className="h-3.5 w-3.5 shrink-0 text-nex-muted" />
@@ -387,10 +419,16 @@ function XTermPane({
       )}
       <div
         className={`flex items-center justify-between border-b px-3 py-1 text-[12px] text-nex-muted ${
-          highlight
-            ? "border-nex-primary/40 bg-nex-primary/10"
-            : "border-nex-border bg-nex-sidebar/60"
-        }`}
+          broadcastRole === "on"
+            ? highlight
+              ? "border-nex-warning/60 bg-nex-warning/20"
+              : "border-nex-warning/40 bg-nex-warning/10"
+            : highlight
+              ? "border-nex-primary/40 bg-nex-primary/10"
+              : "border-nex-border bg-nex-sidebar/60"
+        } cursor-grab select-none active:cursor-grabbing`}
+        onPointerDown={onHeaderPointerDown}
+        title="Drag to move this session to another pane or tab position"
       >
         <span className="truncate font-mono">
           {tab.username}@{tab.host} ·{" "}
@@ -406,7 +444,27 @@ function XTermPane({
             {tab.status}
           </span>
         </span>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 cursor-default items-center gap-2" data-no-drag>
+          {broadcastRole !== "off" && (
+            <button
+              type="button"
+              onClick={onToggleReceive}
+              aria-pressed={broadcastRole === "on"}
+              title={
+                broadcastRole === "on"
+                  ? "In broadcast: typing here goes to all panes, and typing elsewhere reaches this one. Click to leave."
+                  : "Left out of broadcast. Click to rejoin."
+              }
+              className={`flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-semibold ring-1 transition ${
+                broadcastRole === "on"
+                  ? "bg-nex-warning/20 text-nex-warning ring-nex-warning/40 hover:bg-nex-warning/30"
+                  : "text-nex-muted ring-nex-border hover:text-nex-text"
+              }`}
+            >
+              <Radio className="h-3 w-3" />
+              {broadcastRole === "on" ? "Broadcast" : "Excluded"}
+            </button>
+          )}
           <button
             type="button"
             onClick={onDuplicate}
@@ -512,7 +570,7 @@ function EmptyPane({
             ))}
           </div>
         )}
-      </div>
+        </div>
     </div>
   );
 }
@@ -527,6 +585,7 @@ export function TerminalWorkspace({
   fontSize,
   scrollback,
   copyOnSelect,
+  captureCtrlF,
   onFocusPane,
   onSelectTab,
   onShowInPane,
@@ -535,9 +594,15 @@ export function TerminalWorkspace({
   onDuplicateTab,
   onCloseTab,
   onTabStatusChange,
+  broadcast,
+  onToggleBroadcast,
+  drag,
+  onPanePointerDown,
 }: TerminalWorkspaceProps) {
   const { panes, focused, layout } = paneState;
   const activeTabId = panes[focused] ?? null;
+  // Sessions opted out of broadcast; they neither send nor receive.
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -570,61 +635,146 @@ export function TerminalWorkspace({
   const grid = PANE_GRID[layout];
   const multi = panes.length > 1;
   const hiddenTabs = tabs.filter((t) => !panes.includes(t.sessionId));
+  const broadcasting = broadcast && multi;
+  const visibleIds = panes.filter((id): id is string => id !== null);
+  const receivers = visibleIds.filter(
+    (id) => !excluded.has(id) && tabs.some((t) => t.sessionId === id && t.status === "connected")
+  ).length;
+
+  // Read the latest broadcast setup at keystroke time without recreating terminals.
+  const broadcastRef = useRef({ broadcasting, panes, tabs, excluded });
+  broadcastRef.current = { broadcasting, panes, tabs, excluded };
+
+  const sendInput = (source: string, data: string) => {
+    if (!isTauriRuntime()) return;
+    void api.sendTerminalInput(source, data);
+    const b = broadcastRef.current;
+    if (!b.broadcasting || b.excluded.has(source) || isTerminalReport(data)) return;
+    for (const target of broadcastTargets(b.panes, b.tabs, source, b.excluded)) {
+      void api.sendTerminalInput(target, data).catch(() => undefined);
+    }
+  };
+
+  const dropSlot = drag?.target?.kind === "pane" ? drag.target.slot : null;
+  /** Highlight over the pane the dragged session would land in. */
+  const dropOverlay = (slot: number) => {
+    if (dropSlot !== slot || !drag) return null;
+    const occupant = panes[slot];
+    const from = panes.indexOf(drag.sessionId);
+    const occupantTitle = tabs.find((t) => t.sessionId === occupant)?.title ?? "this session";
+    const text =
+      occupant === drag.sessionId
+        ? "Already here"
+        : occupant === null
+          ? "Move here"
+          : from !== -1
+            ? `Swap with ${occupantTitle}`
+            : `Show here (hides ${occupantTitle})`;
+    return (
+      <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-center bg-nex-primary/15 pt-12 ring-2 ring-inset ring-nex-primary">
+        <span className="rounded-lg bg-nex-card px-3 py-1.5 text-xs font-semibold text-nex-text shadow-lg ring-1 ring-nex-primary/50">
+          {text}
+        </span>
+      </div>
+    );
+  };
+
+  const toggleReceive = (sessionId: string) =>
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
+      return next;
+    });
 
   return (
-    <div
-      className="grid h-full min-h-0 gap-px bg-nex-border"
-      style={{
-        gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
-        gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`,
-      }}
-    >
-      {/* Every session stays mounted so scrollback and live output survive layout changes. */}
-      {tabs.map((tab) => {
-        const slot = panes.indexOf(tab.sessionId);
-        const cell = grid.cells[slot];
-        return (
-          <div
-            key={tab.sessionId}
-            className={slot === -1 ? "hidden" : "min-h-0 min-w-0"}
-            style={cell ? { gridColumn: cell.column, gridRow: cell.row } : undefined}
-            onMouseDown={() => slot !== -1 && onFocusPane(slot)}
+    <div className="flex h-full min-h-0 flex-col">
+      {broadcasting && (
+        <div
+          className="flex shrink-0 animate-slide-down items-center gap-2 border-b border-nex-warning/40 bg-nex-warning/15 px-3 py-1 text-xs text-nex-text"
+          role="status"
+        >
+          <Radio className="h-3.5 w-3.5 shrink-0 text-nex-warning" />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-semibold">Broadcasting input</span> to {receivers} of {visibleIds.length}{" "}
+            {visibleIds.length === 1 ? "pane" : "panes"}. Click a pane's{" "}
+            <span className="font-semibold text-nex-warning">Broadcast</span> badge to leave it out.
+          </span>
+          <button
+            type="button"
+            onClick={onToggleBroadcast}
+            title="Stop broadcasting (Ctrl+Shift+B)"
+            className="shrink-0 rounded px-2 py-0.5 font-semibold text-nex-warning ring-1 ring-nex-warning/40 transition hover:bg-nex-warning/20"
           >
-            <XTermPane
-              tab={tab}
-              focused={visible && slot === focused}
-              highlight={multi && slot === focused}
-              onDuplicate={() => onDuplicateTab(tab.sessionId)}
-              onClose={() => onCloseTab(tab.sessionId)}
-              theme={theme}
-              fontFamily={fontFamily}
-              fontSize={fontSize}
-              scrollback={scrollback}
-              copyOnSelect={copyOnSelect}
-              onTabStatusChange={onTabStatusChange}
-            />
-          </div>
-        );
-      })}
-      {panes.map((id, slot) =>
-        id === null ? (
-          <div
-            key={`empty-${slot}`}
-            className="min-h-0 min-w-0"
-            style={{ gridColumn: grid.cells[slot].column, gridRow: grid.cells[slot].row }}
-            onMouseDown={() => onFocusPane(slot)}
-          >
-            <EmptyPane
-              hiddenTabs={hiddenTabs}
-              connections={connections}
-              highlight={multi && slot === focused}
-              onShowTab={(sessionId) => onShowInPane(sessionId, slot)}
-              onConnect={(profile) => onConnectInPane(profile, slot)}
-              onQuickConnect={() => onQuickConnectInPane(slot)}
-            />
-          </div>
-        ) : null
+            Stop
+          </button>
+        </div>
       )}
+      <div
+        className="grid min-h-0 flex-1 gap-px bg-nex-border"
+        style={{
+          gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`,
+        }}
+      >
+        {/* Every session stays mounted so scrollback and live output survive layout changes. */}
+        {tabs.map((tab) => {
+          const slot = panes.indexOf(tab.sessionId);
+          const cell = grid.cells[slot];
+          return (
+            <div
+              key={tab.sessionId}
+              className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0"}
+              style={cell ? { gridColumn: cell.column, gridRow: cell.row } : undefined}
+              data-pane-slot={slot === -1 ? undefined : slot}
+              onMouseDown={() => slot !== -1 && onFocusPane(slot)}
+            >
+              {slot !== -1 && dropOverlay(slot)}
+              <XTermPane
+                tab={tab}
+                focused={visible && slot === focused}
+                highlight={multi && slot === focused}
+                onDuplicate={() => onDuplicateTab(tab.sessionId)}
+                onClose={() => onCloseTab(tab.sessionId)}
+                theme={theme}
+                fontFamily={fontFamily}
+                fontSize={fontSize}
+                scrollback={scrollback}
+                copyOnSelect={copyOnSelect}
+                captureCtrlF={captureCtrlF}
+                onTabStatusChange={onTabStatusChange}
+                onInput={(data) => sendInput(tab.sessionId, data)}
+                broadcastRole={
+                  !broadcasting || slot === -1 ? "off" : excluded.has(tab.sessionId) ? "excluded" : "on"
+                }
+                onToggleReceive={() => toggleReceive(tab.sessionId)}
+              onHeaderPointerDown={(e) => onPanePointerDown(e, tab.sessionId, tab.title)}
+              />
+            </div>
+          );
+        })}
+        {panes.map((id, slot) =>
+          id === null ? (
+            <div
+              key={`empty-${slot}`}
+              className="relative min-h-0 min-w-0"
+              style={{ gridColumn: grid.cells[slot].column, gridRow: grid.cells[slot].row }}
+              data-pane-slot={slot}
+              onMouseDown={() => onFocusPane(slot)}
+            >
+              {dropOverlay(slot)}
+              <EmptyPane
+                hiddenTabs={hiddenTabs}
+                connections={connections}
+                highlight={multi && slot === focused}
+                onShowTab={(sessionId) => onShowInPane(sessionId, slot)}
+                onConnect={(profile) => onConnectInPane(profile, slot)}
+                onQuickConnect={() => onQuickConnectInPane(slot)}
+              />
+            </div>
+          ) : null
+        )}
+      </div>
     </div>
   );
 }

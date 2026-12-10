@@ -129,3 +129,32 @@ export function focusPane(state: PaneState, slot: number): PaneState {
   if (slot < 0 || slot >= state.panes.length || slot === state.focused) return state;
   return { ...state, focused: slot };
 }
+
+/**
+ * Drag a session into a pane. If the session was already on screen, the pane's
+ * previous occupant swaps into the slot it left; otherwise that occupant goes
+ * off screen (its tab stays open). The target pane gets focus.
+ */
+export function moveSessionToPane(state: PaneState, sessionId: string, slot: number): PaneState {
+  if (slot < 0 || slot >= state.panes.length) return state;
+  const from = state.panes.indexOf(sessionId);
+  const panes = state.panes.slice();
+  const displaced = panes[slot];
+  panes[slot] = sessionId;
+  if (from !== -1 && from !== slot) panes[from] = displaced;
+  return { ...state, panes, focused: slot };
+}
+
+/**
+ * Move an item to an insertion point. `toIndex` counts gaps in the original
+ * list: 0 is before the first item, `items.length` after the last.
+ */
+export function moveItem<T>(items: T[], from: number, toIndex: number): T[] {
+  if (from < 0 || from >= items.length) return items;
+  const insertAt = Math.max(0, Math.min(items.length, toIndex)) - (toIndex > from ? 1 : 0);
+  if (insertAt === from) return items;
+  const next = items.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(insertAt, 0, item);
+  return next;
+}

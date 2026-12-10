@@ -6,10 +6,13 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { HomeView } from "@/components/home/HomeView";
 import { ConnectionModal } from "@/components/connections/ConnectionModal";
+import { GroupModal } from "@/components/connections/GroupModal";
 import { QuickConnectModal } from "@/components/connections/QuickConnectModal";
+import { SessionSearch } from "@/components/connections/SessionSearch";
 import type { QuickConnectSaveOptions } from "@/components/connections/QuickConnectForm";
 import { TerminalWorkspace } from "@/components/terminal/TerminalWorkspace";
 import { MonitorPanel } from "@/components/terminal/MonitorPanel";
+import { DragGhost, useSessionDrag } from "@/components/terminal/SessionDrag";
 import { ConfirmHost, confirmDialog } from "@/components/common/ConfirmDialog";
 import { HostKeyModal } from "@/components/security/HostKeyModal";
 import { MasterPasswordModal } from "@/components/security/MasterPasswordModal";
@@ -26,6 +29,8 @@ import {
   activeSession,
   addSession,
   focusPane,
+  moveItem,
+  moveSessionToPane,
   placeSession,
   removeSession,
   setLayout,
@@ -110,6 +115,8 @@ export function App() {
   const [paneState, setPaneState] = useState<PaneState>(INITIAL_PANES);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState<ConnectionProfile | null>(null);
+  // undefined = closed, null = creating, a group = editing it.
+  const [groupModal, setGroupModal] = useState<ServerGroup | null | undefined>(undefined);
   const [hostKeyPrompt, setHostKeyPrompt] = useState<HostKeyPrompt | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [quickConnectOpen, setQuickConnectOpen] = useState(false);
@@ -117,6 +124,10 @@ export function App() {
   const [quickConnectPane, setQuickConnectPane] = useState<number | undefined>(undefined);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [monitorOpen, setMonitorOpen] = useState(initialMonitorOpen);
+  // MultiExec: keystrokes in the focused pane also go to the other visible panes.
+  const [broadcast, setBroadcast] = useState(false);
+  const paneLayoutRef = useRef<PaneLayout>(INITIAL_PANES.layout);
+  const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   // Quick-connect credentials stay in memory only, so an unsaved tab can reconnect.
   const quickPayloads = useRef(new Map<string, QuickConnectPayload>());
 
@@ -213,6 +224,16 @@ export function App() {
     }
   }, [monitorOpen]);
 
+  useEffect(() => {
+    if (!isFullscreen) setSessionSearchOpen(false);
+  }, [isFullscreen]);
+
+  // Broadcasting needs at least two panes; drop it when going back to one.
+  useEffect(() => {
+    paneLayoutRef.current = paneState.layout;
+    if (paneState.layout === "single") setBroadcast(false);
+  }, [paneState.layout]);
+
   const toggleFullscreen = useCallback(async () => {
     const next = !isFullscreen;
     setIsFullscreen(next);
@@ -235,6 +256,13 @@ export function App() {
       if (e.key === "F11" || (e.ctrlKey && e.shiftKey && e.key === "Enter")) {
         e.preventDefault();
         void toggleFullscreen();
+      } else if (isFullscreen && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        // Full screen hides the sidebar, so Ctrl+F finds saved sessions instead.
+        e.preventDefault();
+        setSessionSearchOpen((open) => !open);
+      } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "B") {
+        e.preventDefault();
+        if (paneLayoutRef.current !== "single") setBroadcast((on) => !on);
       } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "M") {
         e.preventDefault();
         setMonitorOpen((open) => !open);
@@ -245,7 +273,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleFullscreen]);
+  }, [toggleFullscreen, isFullscreen]);
 
   const openConnectionIds = useMemo(
     () => new Set(tabs.filter((t) => t.status !== "error" && t.status !== "disconnected").map((t) => t.connectionId)),
@@ -416,6 +444,57 @@ export function App() {
     await loadWorkspace();
   };
 
+  const handleSaveGroup = async (name: string, color: string) => {
+    if (groupModal) {
+      await api.updateGroup(groupModal.id, name, groupModal.parentId, color);
+    } else {
+      await api.createGroup(name, null, color);
+    }
+    await loadWorkspace();
+  };
+
+  const handleDeleteGroup = async (group: ServerGroup) => {
+    const count = connections.filter((c) => c.groupId === group.id).length;
+    const ok = await confirmDialog({
+      title: `Delete group "${group.name}"?`,
+      message:
+        count > 0
+          ? `Its ${count} ${count === 1 ? "session moves" : "sessions move"} to Ungrouped. No sessions are deleted.`
+          : "The group is empty.",
+      confirmLabel: "Delete group",
+      danger: true,
+    });
+    if (!ok) return;
+    await api.deleteGroup(group.id);
+    await loadWorkspace();
+  };
+
+  const handleMoveToGroup = async (profile: ConnectionProfile, groupId: string | null) => {
+    try {
+      // Omitting the password keeps the stored secret (the backend COALESCEs it).
+      await api.saveConnection({
+        id: profile.id,
+        name: profile.name,
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        authMethod: profile.authMethod,
+        sshKeyId: profile.sshKeyId,
+        identityFile: profile.identityFile,
+        groupId,
+        tags: profile.tags,
+        isFavorite: profile.isFavorite,
+        connectTimeoutSecs: profile.connectTimeoutSecs,
+        keepAliveIntervalSecs: profile.keepAliveIntervalSecs,
+        sshOptions: profile.sshOptions,
+        notes: profile.notes,
+      });
+      await loadWorkspace();
+    } catch (err) {
+      setBannerNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleToggleFavorite = async (id: string) => {
     await api.toggleFavorite(id);
     await loadWorkspace();
@@ -492,6 +571,29 @@ export function App() {
     setPaneState((prev) => placeSession(prev, sessionId, slot));
   }, []);
 
+  const { drag, startDrag } = useSessionDrag({
+    onReorder: (sessionId, toIndex) =>
+      setTabs((prev) =>
+        moveItem(
+          prev,
+          prev.findIndex((t) => t.sessionId === sessionId),
+          toIndex
+        )
+      ),
+    onMoveToPane: (sessionId, slot) => {
+      setPaneState((prev) => moveSessionToPane(prev, sessionId, slot));
+      setSection("terminal");
+    },
+  });
+
+  /** What dropping the dragged session right now would do, for the drag label. */
+  const dragHint = (() => {
+    const t = drag?.target;
+    if (!t) return "Drop on a tab position or a pane";
+    if (t.kind === "tab") return "Move tab here";
+    return paneState.panes.length > 1 ? `Move to pane ${t.slot + 1}` : "Show in this pane";
+  })();
+
   const handleLayoutChange = (layout: PaneLayout) => {
     setPaneState((prev) =>
       setLayout(
@@ -522,6 +624,7 @@ export function App() {
       {!isFullscreen && (
         <Sidebar
           connections={connections}
+          groups={groups}
           openConnectionIds={openConnectionIds}
           activeSection={section}
           onSelectSection={setSection}
@@ -534,6 +637,10 @@ export function App() {
           }}
           onDelete={(id) => void handleDeleteConnection(id)}
           onToggleFavorite={(id) => void handleToggleFavorite(id)}
+          onNewGroup={() => setGroupModal(null)}
+          onEditGroup={(g) => setGroupModal(g)}
+          onDeleteGroup={(g) => void handleDeleteGroup(g)}
+          onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
         />
       )}
 
@@ -548,6 +655,10 @@ export function App() {
           theme={theme}
           isFullscreen={isFullscreen}
           monitorOpen={monitorOpen}
+          broadcast={broadcast}
+          onToggleBroadcast={() => setBroadcast((on) => !on)}
+          drag={drag}
+          onTabPointerDown={startDrag}
           onToggleMonitor={() => setMonitorOpen((open) => !open)}
           onHome={() => setSection("home")}
           onSelectTab={selectTab}
@@ -588,11 +699,16 @@ export function App() {
                   fontSize={settings.terminalFontSize}
                   scrollback={settings.terminalScrollback}
                   copyOnSelect={settings.terminalCopyOnSelect}
+                captureCtrlF={isFullscreen}
                   onFocusPane={handleFocusPane}
                   onSelectTab={selectTab}
                   onShowInPane={handleShowInPane}
                   onConnectInPane={(profile, slot) => void handleConnect(profile, { forceNew: true, pane: slot })}
                   onQuickConnectInPane={(slot) => openQuickConnect(slot)}
+                  broadcast={broadcast}
+                  onToggleBroadcast={() => setBroadcast((on) => !on)}
+                  drag={drag}
+                  onPanePointerDown={startDrag}
                   onDuplicateTab={(id) => void handleDuplicateTab(id)}
                   onCloseTab={(id) => void requestCloseTab(id)}
                   onTabStatusChange={handleTabStatusChange}
@@ -744,7 +860,26 @@ export function App() {
         />
       )}
 
+      {groupModal !== undefined && (
+        <GroupModal
+          initial={groupModal}
+          onClose={() => setGroupModal(undefined)}
+          onSave={handleSaveGroup}
+        />
+      )}
+
+      {drag && <DragGhost drag={drag} hint={dragHint} />}
+
       <ConfirmHost />
+
+      {sessionSearchOpen && (
+        <SessionSearch
+          connections={connections}
+          openConnectionIds={openConnectionIds}
+          onConnect={(p, forceNew) => void handleConnect(p, { forceNew })}
+          onClose={() => setSessionSearchOpen(false)}
+        />
+      )}
 
       {quickConnectOpen && (
         <QuickConnectModal

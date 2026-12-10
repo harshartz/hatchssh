@@ -71,7 +71,9 @@ You can also find the version in the app under **Settings**.
 - **Session sidebar** with search and favorites. One click connects using saved credentials.
 - **Quick Connect** with `user@host:port`, using a password, an SSH key or ssh-agent. Optionally save the session.
 - **Split panes**: up to four independent SSH sessions in 1, 2, 3 or 2×2 layouts. Duplicate any session in one click.
+- **Drag and drop**: drag a tab to reorder it, or drag a tab or a pane title bar onto a pane to move it there (swapping with what was there). Esc cancels.
 - **Full-screen mode** (F11 or Ctrl+Shift+Enter) and **light / dark themes**.
+- **Broadcast input** (Ctrl+Shift+B): with split panes, keystrokes in the focused pane go to every visible pane; leave a pane out with its Broadcast badge.
 - **Live server monitor**: CPU, memory, swap, load, network throughput, disk usage and top processes for the focused session, read from `/proc` over the existing connection (Linux servers, nothing to install).
 - **Secure credential storage**: passwords and keys go to the OS keyring (Secret Service, macOS Keychain, Windows Credential Manager) or an Argon2id + AES-256-GCM encrypted vault. Nothing is stored in plain text.
 - **Host-key verification** against known hosts, with a clear warning when a key changes.
@@ -90,6 +92,8 @@ You can also find the version in the app under **Settings**.
 | `Ctrl+Alt+Arrow` | Move focus between panes |
 | `F11` / `Ctrl+Shift+Enter` | Full screen |
 | `Ctrl+Shift+M` | Toggle the server monitor |
+| `Ctrl+Shift+B` | Type in all visible panes at once (broadcast) |
+| `Ctrl+F` (full screen) | Search saved sessions and connect |
 
 ## Build from source
 
