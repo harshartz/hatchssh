@@ -2,6 +2,21 @@
 
 All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 
+## [0.3.0] - 2026-12-11
+### Added
+- Launch splash: dots link up into the Hatch logo, then fade into the app.
+- Monitor every server at once in a split view; monitor history is kept across tab switches and the current tab is marked.
+- Motion throughout: 3D home background, view transitions, animated logo, theme cross-fade, and feedback, connect and live-data animations.
+- `install.sh --force` reinstalls a deb of the same version.
+
+### Changed
+- The window opens maximized, with no white flash at launch.
+- Clicking the active split layout again returns to a single pane.
+- Switching between open tabs no longer animates; connect and broadcast glows are subtler.
+
+### Fixed
+- Terminal font and cursor styles no longer break in the installed app (index.html has no inline tags for Tauri's CSP to block).
+
 ## [0.2.1] - 2026-12-10
 ### Changed
 - The Hatch logo no longer has a square background: app icons, in-app logo, banner and splash show just the outlined hatch on a transparent background.
