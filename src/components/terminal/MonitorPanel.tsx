@@ -1,151 +1,319 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Activity, AlertTriangle, ArrowDown, ArrowUp, Clock, Cpu, HardDrive, MemoryStick, X } from "lucide-react";
-import { api } from "@/lib/tauri";
+import { useId, useRef, useState } from "react";
 import {
-  computeRates,
-  formatBytes,
-  formatUptime,
-  memoryPercent,
-  percentOf,
-  pushHistory,
-  usageLevel,
-  type Level,
-  type StatsRates,
-} from "@/lib/monitor";
+  Activity,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Cpu,
+  HardDrive,
+  MemoryStick,
+  X,
+} from "lucide-react";
+import { formatBytes, formatUptime, memoryPercent, percentOf, usageLevel, type Level } from "@/lib/monitor";
 import type { ServerStats, TerminalTab } from "@/types/nexssh";
-
-const POLL_MS = 2000;
-const RETRY_MS = 5000;
-/** Two minutes of history at the poll interval. */
-const HISTORY = 60;
-
-interface History {
-  cpu: number[];
-  mem: number[];
-  rx: number[];
-  tx: number[];
-}
-
-const EMPTY_HISTORY: History = { cpu: [], mem: [], rx: [], tx: [] };
+import { AnimatedNumber } from "@/components/common/Motion";
+import { EMPTY_FEED, HISTORY, POLL_MS, useServerFeeds, type ServerFeed } from "./useServerFeeds";
 
 interface MonitorPanelProps {
-  /** The session shown in the focused pane. */
-  tab: TerminalTab | null;
+  /** Sessions shown in the visible panes, in pane order. */
+  tabs: TerminalTab[];
+  /** Session in the focused pane. */
+  focusedId: string | null;
+  /** Focus the pane showing this session. */
+  onFocusSession: (sessionId: string) => void;
   onClose: () => void;
 }
 
-export function MonitorPanel({ tab, onClose }: MonitorPanelProps) {
-  const [stats, setStats] = useState<ServerStats | null>(null);
-  const [rates, setRates] = useState<StatsRates | null>(null);
-  const [history, setHistory] = useState<History>(EMPTY_HISTORY);
-  const [error, setError] = useState<string | null>(null);
-  const prevRef = useRef<ServerStats | null>(null);
+/**
+ * Server monitor. With one pane it shows that server in detail; with a split
+ * layout it shows every visible server at once as compact cards, and any card
+ * opens that server's full detail.
+ */
+export function MonitorPanel({ tabs, focusedId, onFocusSession, onClose }: MonitorPanelProps) {
+  const feeds = useServerFeeds(tabs.filter((t) => t.status === "connected").map((t) => t.sessionId));
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const split = tabs.length > 1;
+  const detailTab = split ? (tabs.find((t) => t.sessionId === detailId) ?? null) : (tabs[0] ?? null);
+  const overview = split && !detailTab;
 
-  const sessionId = tab?.sessionId ?? null;
+  if (overview) {
+    const liveCount = tabs.filter((t) => t.status === "connected" && feeds[t.sessionId]?.stats).length;
+    return (
+      <Shell>
+        <PanelHeader
+          title="Server monitor"
+          subtitle={`${tabs.length} servers in split view`}
+          onClose={onClose}
+          chips={
+            <Chip>
+              <LiveDot live={liveCount > 0} error={false} />
+              {liveCount > 0 ? `${liveCount} live · every ${POLL_MS / 1000}s` : "Idle"}
+            </Chip>
+          }
+        />
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          {tabs.map((t) => (
+            <OverviewCard
+              key={t.sessionId}
+              tab={t}
+              feed={feeds[t.sessionId] ?? EMPTY_FEED}
+              focused={t.sessionId === focusedId}
+              onFocus={() => onFocusSession(t.sessionId)}
+              onDetails={() => setDetailId(t.sessionId)}
+            />
+          ))}
+        </div>
+      </Shell>
+    );
+  }
+
+  return (
+    <ServerDetail
+      tab={detailTab}
+      feed={(detailTab && feeds[detailTab.sessionId]) || EMPTY_FEED}
+      onBack={split ? () => setDetailId(null) : undefined}
+      onClose={onClose}
+    />
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <aside
+      className="flex w-[340px] shrink-0 flex-col border-l border-nex-border bg-nex-sidebar"
+      aria-label="Server monitor"
+    >
+      {children}
+    </aside>
+  );
+}
+
+function LiveDot({ live, error }: { live: boolean; error: boolean }) {
+  return (
+    <span className="relative flex h-2 w-2 shrink-0">
+      {live && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-nex-success opacity-60" />}
+      <span
+        className={`relative inline-flex h-2 w-2 rounded-full ${
+          live ? "bg-nex-success" : error ? "bg-nex-error" : "bg-nex-muted"
+        }`}
+      />
+    </span>
+  );
+}
+
+function PanelHeader({
+  title,
+  subtitle,
+  subtitleTitle,
+  chips,
+  onBack,
+  onClose,
+}: {
+  title: string;
+  subtitle: string;
+  subtitleTitle?: string;
+  chips?: React.ReactNode;
+  onBack?: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="border-b border-nex-border px-3.5 pb-3 pt-3">
+      <div className="flex items-start gap-2.5">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="All servers"
+            title="All servers"
+            className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-nex-primary/15 text-nex-primary transition hover:bg-nex-primary/25"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        ) : (
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-nex-primary/15 text-nex-primary">
+            <Activity className="h-4 w-4" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold">{title}</div>
+          <div className="truncate text-xs text-nex-muted" title={subtitleTitle}>
+            {subtitle}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close monitor"
+          title="Close monitor (Ctrl+Shift+M)"
+          className="rounded-md p-1 text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      {chips && <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">{chips}</div>}
+    </div>
+  );
+}
+
+/** One server in the split-view overview: CPU and memory with sparklines, plus network. */
+function OverviewCard({
+  tab,
+  feed,
+  focused,
+  onFocus,
+  onDetails,
+}: {
+  tab: TerminalTab;
+  feed: ServerFeed;
+  focused: boolean;
+  onFocus: () => void;
+  onDetails: () => void;
+}) {
+  const { stats, rates, history, error } = feed;
+  const connected = tab.status === "connected";
+  const cpu = rates?.cpuPercent ?? null;
+  const mem = stats ? memoryPercent(stats) : null;
+  const live = connected && !!stats && !error;
+  return (
+    <section
+      // Clicking a card focuses its pane, so the terminal and the monitor stay in step.
+      onClick={onFocus}
+      className={`cursor-pointer rounded-xl bg-nex-card p-3 ring-1 transition-shadow ${
+        focused ? "ring-nex-primary/70" : "ring-nex-border hover:ring-nex-muted/50"
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        <LiveDot live={live} error={!!error} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold">{stats?.hostname || tab.title || tab.host}</div>
+          <div className="truncate text-[11px] text-nex-muted">
+            {tab.username}@{tab.host}
+            {stats && ` · up ${formatUptime(stats.uptimeSecs)}`}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDetails();
+          }}
+          aria-label={`Details for ${tab.title || tab.host}`}
+          title="Details"
+          className="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] text-nex-muted transition hover:bg-nex-bg hover:text-nex-text"
+        >
+          Details
+          <ChevronRight className="h-3 w-3" />
+        </button>
+      </div>
+
+      {!connected && <p className="pt-3 text-center text-[11px] text-nex-muted">Waiting for the session to connect…</p>}
+      {connected && error && (
+        <p className="mt-2 flex gap-1.5 text-[11px] text-nex-error">
+          <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+          <span className="line-clamp-2">{error}</span>
+        </p>
+      )}
+      {connected && !stats && !error && (
+        <p className="pt-3 text-center text-[11px] text-nex-muted">Collecting first sample…</p>
+      )}
+
+      {stats && rates && mem !== null && (
+        <>
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <MiniMetric label="CPU" percent={cpu} values={history.cpu} />
+            <MiniMetric label="Memory" percent={mem} values={history.mem} />
+          </div>
+          <div className="mt-2 flex items-center gap-3 text-[11px] tabular-nums text-nex-muted">
+            <FlowRate flow="down" rate={rates.rxBytesPerSec} />
+            <FlowRate flow="up" rate={rates.txBytesPerSec} />
+            {stats.load.length > 0 && <span className="ml-auto">load {stats.load[0].toFixed(2)}</span>}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function MiniMetric({ label, percent, values }: { label: string; percent: number | null; values: number[] }) {
+  const level = percent === null ? "ok" : usageLevel(percent);
+  return (
+    <div className="rounded-lg bg-nex-bg/60 px-2 pb-1 pt-1.5">
+      <div className="flex items-baseline justify-between text-[11px] text-nex-muted">
+        {label}
+        <span className={`text-sm font-semibold tabular-nums ${level === "ok" ? "text-nex-text" : levelTone(level)}`}>
+          {percent === null ? "—" : <AnimatedNumber value={percent} format={(v) => `${v.toFixed(0)}%`} />}
+        </span>
+      </div>
+      <Chart series={[{ label, values, tone: levelTone(level) }]} max={100} format={(v) => `${v.toFixed(0)}%`} height={30} />
+    </div>
+  );
+}
+
+function FlowRate({ flow, rate }: { flow: "up" | "down"; rate: number | null }) {
+  const Icon = flow === "down" ? ArrowDown : ArrowUp;
+  return (
+    <span className="inline-flex items-center gap-1" title={flow === "down" ? "Download" : "Upload"}>
+      <span
+        className={`inline-flex ${flowDuration(rate) !== null ? `rate-flow-${flow}` : ""}`}
+        style={{ animationDuration: `${flowDuration(rate) ?? 1}s` }}
+      >
+        <Icon className="h-3 w-3" />
+      </span>
+      {rate === null ? "—" : `${formatBytes(rate)}/s`}
+    </span>
+  );
+}
+
+/** One server in full detail. */
+function ServerDetail({
+  tab,
+  feed,
+  onBack,
+  onClose,
+}: {
+  tab: TerminalTab | null;
+  feed: ServerFeed;
+  onBack?: () => void;
+  onClose: () => void;
+}) {
+  const { stats, rates, history, error } = feed;
   const connected = tab?.status === "connected";
-
-  useEffect(() => {
-    // New session: start fresh so charts never mix two servers.
-    prevRef.current = null;
-    setStats(null);
-    setRates(null);
-    setHistory(EMPTY_HISTORY);
-    setError(null);
-    if (!sessionId || !connected) return;
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    // Chain timeouts (not setInterval) so a slow server never gets overlapping probes.
-    const poll = async () => {
-      let delay = POLL_MS;
-      try {
-        const next = await api.getServerStats(sessionId);
-        if (cancelled) return;
-        const r = computeRates(prevRef.current, next);
-        prevRef.current = next;
-        setStats(next);
-        setRates(r);
-        setError(null);
-        setHistory((h) => ({
-          cpu: r.cpuPercent === null ? h.cpu : pushHistory(h.cpu, r.cpuPercent, HISTORY),
-          mem: pushHistory(h.mem, memoryPercent(next), HISTORY),
-          rx: r.rxBytesPerSec === null ? h.rx : pushHistory(h.rx, r.rxBytesPerSec, HISTORY),
-          tx: r.txBytesPerSec === null ? h.tx : pushHistory(h.tx, r.txBytesPerSec, HISTORY),
-        }));
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-        delay = RETRY_MS;
-      }
-      if (!cancelled) timer = setTimeout(() => void poll(), delay);
-    };
-    void poll();
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [sessionId, connected]);
-
   const cpu = rates?.cpuPercent ?? null;
   const mem = stats ? memoryPercent(stats) : null;
   const live = connected && !!stats && !error;
 
   return (
-    <aside
-      className="flex w-[340px] shrink-0 animate-fade-in flex-col border-l border-nex-border bg-nex-sidebar"
-      aria-label="Server monitor"
-    >
-      <div className="border-b border-nex-border px-3.5 pb-3 pt-3">
-        <div className="flex items-start gap-2.5">
-          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-nex-primary/15 text-nex-primary">
-            <Activity className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold">{stats?.hostname || tab?.host || "Server monitor"}</div>
-            <div className="truncate text-xs text-nex-muted" title={stats ? `${stats.os} · ${stats.kernel}` : undefined}>
-              {stats ? stats.os || stats.kernel : tab ? `${tab.username}@${tab.host}` : "No session"}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close monitor"
-            title="Close monitor (Ctrl+Shift+M)"
-            className="rounded-md p-1 text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <Chip>
-            <span className="relative flex h-2 w-2">
-              {live && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-nex-success opacity-60" />
-              )}
-              <span
-                className={`relative inline-flex h-2 w-2 rounded-full ${
-                  live ? "bg-nex-success" : error ? "bg-nex-error" : "bg-nex-muted"
-                }`}
-              />
-            </span>
-            {live ? `Live · every ${POLL_MS / 1000}s` : error ? "Retrying" : "Idle"}
-          </Chip>
-          {stats && (
-            <>
-              <Chip>
-                <Clock className="h-3 w-3" />
-                up {formatUptime(stats.uptimeSecs)}
-              </Chip>
-              <Chip>
-                <Cpu className="h-3 w-3" />
-                {stats.cpuCount} {stats.cpuCount === 1 ? "core" : "cores"}
-              </Chip>
-            </>
-          )}
-        </div>
-      </div>
+    <Shell>
+      <PanelHeader
+        title={stats?.hostname || tab?.host || "Server monitor"}
+        subtitle={stats ? stats.os || stats.kernel : tab ? `${tab.username}@${tab.host}` : "No session"}
+        subtitleTitle={stats ? `${stats.os} · ${stats.kernel}` : undefined}
+        onBack={onBack}
+        onClose={onClose}
+        chips={
+          <>
+            <Chip>
+              <LiveDot live={live} error={!!error} />
+              {live ? `Live · every ${POLL_MS / 1000}s` : error ? "Retrying" : "Idle"}
+            </Chip>
+            {stats && (
+              <>
+                <Chip>
+                  <Clock className="h-3 w-3" />
+                  up {formatUptime(stats.uptimeSecs)}
+                </Chip>
+                <Chip>
+                  <Cpu className="h-3 w-3" />
+                  {stats.cpuCount} {stats.cpuCount === 1 ? "core" : "cores"}
+                </Chip>
+              </>
+            )}
+          </>
+        }
+      />
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {!tab && <Notice>Focus a terminal pane to monitor its server.</Notice>}
@@ -202,12 +370,14 @@ export function MonitorPanel({ tab, onClose }: MonitorPanelProps) {
               <div className="grid grid-cols-2 gap-2">
                 <RateStat
                   icon={<ArrowDown className="h-3 w-3" />}
+                  flow="down"
                   label="Download"
                   rate={rates.rxBytesPerSec}
                   swatch="bg-nex-primary"
                 />
                 <RateStat
                   icon={<ArrowUp className="h-3 w-3" />}
+                  flow="up"
                   label="Upload"
                   rate={rates.txBytesPerSec}
                   swatch="border-nex-accent"
@@ -249,7 +419,7 @@ export function MonitorPanel({ tab, onClose }: MonitorPanelProps) {
           </>
         )}
       </div>
-    </aside>
+    </Shell>
   );
 }
 
@@ -328,7 +498,9 @@ function Gauge({
   const arc = circ * 0.75;
   const filled = percent === null ? 0 : (percent / 100) * arc;
   return (
-    <section className="flex flex-col items-center rounded-xl bg-nex-card px-2 pb-2.5 pt-3 ring-1 ring-nex-border">
+    <section className="relative flex flex-col items-center rounded-xl bg-nex-card px-2 pb-2.5 pt-3 ring-1 ring-nex-border">
+      {/* Mounts when the gauge enters the red, so it pulses once. */}
+      {level === "critical" && <span className="gauge-alert pointer-events-none absolute inset-0 rounded-xl" />}
       <div className="relative h-[84px] w-[84px]">
         <svg
           viewBox="0 0 84 84"
@@ -365,7 +537,7 @@ function Gauge({
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="text-xl font-bold tabular-nums leading-none">
-            {percent === null ? "—" : `${percent.toFixed(0)}`}
+            {percent === null ? "—" : <AnimatedNumber value={percent} />}
             {percent !== null && <span className="text-xs font-semibold text-nex-muted">%</span>}
           </span>
         </div>
@@ -395,7 +567,9 @@ function LoadBars({ load, cores }: { load: [number, number, number]; cores: numb
             <div key={labels[i]} title={`${labels[i]} load ${l.toFixed(2)}`}>
               <div className="mb-1 flex items-baseline justify-between text-[11px]">
                 <span className="text-nex-muted">{labels[i]}</span>
-                <span className="font-semibold tabular-nums">{l.toFixed(2)}</span>
+                <span className="font-semibold tabular-nums">
+                  <AnimatedNumber value={l} format={(v) => v.toFixed(2)} />
+                </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-nex-bg">
                 <div
@@ -434,7 +608,11 @@ function Meter({
         <span className="ml-auto shrink-0 tabular-nums text-nex-muted">
           {formatBytes(used)} / {formatBytes(total)}
         </span>
-        {showPercent && <span className="w-9 shrink-0 text-right font-semibold tabular-nums">{pct.toFixed(0)}%</span>}
+        {showPercent && (
+          <span className="w-9 shrink-0 text-right font-semibold tabular-nums">
+            <AnimatedNumber value={pct} format={(v) => `${v.toFixed(0)}%`} />
+          </span>
+        )}
       </div>
       <div
         className="h-2 overflow-hidden rounded-full bg-nex-bg"
@@ -453,14 +631,22 @@ function Meter({
   );
 }
 
+/** Seconds per arrow nudge: quicker as traffic grows (log scale), none when idle. */
+function flowDuration(bytesPerSec: number | null): number | null {
+  if (bytesPerSec === null || bytesPerSec < 256) return null;
+  return Math.max(0.35, 1.6 - Math.log10(bytesPerSec / 1024 + 1) * 0.35);
+}
+
 function RateStat({
   icon,
+  flow,
   label,
   rate,
   swatch,
   dashed = false,
 }: {
   icon: React.ReactNode;
+  flow: "up" | "down";
   label: string;
   rate: number | null;
   swatch: string;
@@ -473,7 +659,12 @@ function RateStat({
         <span
           className={dashed ? `w-3 border-t-2 border-dashed ${swatch}` : `h-0.5 w-3 rounded-full ${swatch}`}
         />
-        {icon}
+        <span
+          className={`inline-flex ${flowDuration(rate) !== null ? `rate-flow-${flow}` : ""}`}
+          style={{ animationDuration: `${flowDuration(rate) ?? 1}s` }}
+        >
+          {icon}
+        </span>
         {label}
       </div>
       <div className="mt-0.5 text-sm font-semibold tabular-nums">{rate === null ? "—" : `${formatBytes(rate)}/s`}</div>
@@ -541,6 +732,10 @@ function Chart({
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const gid = useId().replace(/:/g, "");
+  // Count new samples so each one restarts the slide animation (the lines' group is keyed by it).
+  const tickRef = useRef({ sig: "", n: 0 });
+  const sig = series.map((s) => `${s.values.length}:${s.values[s.values.length - 1] ?? ""}`).join("|");
+  if (sig !== tickRef.current.sig) tickRef.current = { sig, n: tickRef.current.n + 1 };
   const width = 100;
   const slots = HISTORY - 1;
   const longest = Math.max(0, ...series.map((s) => s.values.length));
@@ -575,6 +770,9 @@ function Chart({
           .join("")}`}
       >
         <defs>
+          <clipPath id={`${gid}-clip`}>
+            <rect x={0} y={-4} width={width} height={height + 8} />
+          </clipPath>
           {series.map((s, si) => (
             <linearGradient key={s.label} id={`${gid}-${si}`} x1="0" y1="0" x2="0" y2="1" className={s.tone}>
               <stop offset="0%" stopColor="currentColor" stopOpacity={s.dashed ? 0.12 : 0.35} />
@@ -617,26 +815,35 @@ function Chart({
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {series.map((s, si) => {
-          const n = s.values.length;
-          if (n < 2) return null;
-          const pts = s.values.map((v, i) => `${x(i, n).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
-          return (
-            <g key={s.label} className={s.tone}>
-              <polygon points={`${x(0, n)},${height} ${pts} ${x(n - 1, n)},${height}`} fill={`url(#${gid}-${si})`} />
-              <polyline
-                points={pts}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeDasharray={s.dashed ? "4 3" : undefined}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          );
-        })}
+        {/* Each new sample slides the lines one step left over the poll interval, instead of jumping. */}
+        <g clipPath={`url(#${gid}-clip)`}>
+          <g
+            key={tickRef.current.n}
+            className="chart-slide"
+            style={{ "--chart-step": `${width / slots}px`, "--chart-duration": `${POLL_MS}ms` } as React.CSSProperties}
+          >
+            {series.map((s, si) => {
+              const n = s.values.length;
+              if (n < 2) return null;
+              const pts = s.values.map((v, i) => `${x(i, n).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
+              return (
+                <g key={s.label} className={s.tone}>
+                  <polygon points={`${x(0, n)},${height} ${pts} ${x(n - 1, n)},${height}`} fill={`url(#${gid}-${si})`} />
+                  <polyline
+                    points={pts}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeDasharray={s.dashed ? "4 3" : undefined}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })}
+          </g>
+        </g>
         {hoverX !== null && (
           <line
             x1={hoverX}

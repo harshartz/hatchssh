@@ -6,7 +6,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
 import type { ITheme } from "@xterm/xterm";
+import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronUp, Copy, Radio, Search, Trash2, X, Zap } from "lucide-react";
+import { Logo } from "@/components/layout/Logo";
+import { flashCopied } from "@/lib/motion";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { copyText, pasteText } from "@/lib/clipboard";
 import { PANE_GRID, type PaneState } from "@/lib/paneLayout";
@@ -98,6 +101,8 @@ interface TerminalWorkspaceProps {
   onDuplicateTab: (sessionId: string) => void;
   onCloseTab: (sessionId: string) => void;
   onTabStatusChange?: (sessionId: string, status: SessionStatus, errorMessage?: string) => void;
+  /** Reconnect a failed or disconnected session in place. */
+  onReconnectTab: (sessionId: string) => void;
   /** Type into every visible pane at once (MultiExec). */
   broadcast: boolean;
   onToggleBroadcast: () => void;
@@ -117,6 +122,7 @@ interface XTermPaneProps {
   highlight: boolean;
   onDuplicate: () => void;
   onClose: () => void;
+  onReconnect: () => void;
   theme: TerminalTheme;
   fontFamily: string;
   fontSize: number;
@@ -137,6 +143,7 @@ function XTermPane({
   highlight,
   onDuplicate,
   onClose,
+  onReconnect,
   theme,
   fontFamily,
   fontSize,
@@ -156,6 +163,18 @@ function XTermPane({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState<{ index: number; count: number } | null>(null);
+  // One green glow around the pane when the session finishes connecting.
+  const [connectedFlash, setConnectedFlash] = useState(false);
+  const prevStatusRef = useRef(tab.status);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = tab.status;
+    if (prev === tab.status || tab.status !== "connected") return;
+    setConnectedFlash(true);
+    const timer = window.setTimeout(() => setConnectedFlash(false), 1100);
+    return () => window.clearTimeout(timer);
+  }, [tab.status]);
+  const failed = tab.status === "error" || tab.status === "disconnected";
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const initialStatusRef = useRef(tab.status);
   const initialErrorRef = useRef(tab.errorMessage);
@@ -248,7 +267,10 @@ function XTermPane({
     const onMouseUp = () => {
       if (!copyOnSelectRef.current || !term.hasSelection()) return;
       const text = term.getSelection();
-      if (text) void copyText(text).catch(() => undefined);
+      if (text)
+        void copyText(text)
+          .then(() => flashCopied())
+          .catch(() => undefined);
     };
     // Right-click pastes the clipboard into the session (bracketed-paste aware).
     const onContextMenu = (e: MouseEvent) => {
@@ -343,9 +365,7 @@ function XTermPane({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col bg-nex-bg ${
-        broadcastRole === "on" ? "ring-1 ring-inset ring-nex-warning/50" : ""
-      }`}
+      className={`relative flex h-full min-h-0 flex-col bg-nex-bg ${broadcastRole === "on" ? "broadcast-glow" : ""}`}
     >
       {searchOpen && (
         <div className="flex animate-slide-down items-center gap-2 border-b border-nex-border bg-nex-sidebar px-3 py-1.5 text-xs">
@@ -503,6 +523,49 @@ function XTermPane({
         </div>
       </div>
       <div ref={containerRef} className="min-h-0 flex-1 py-1.5 pl-2.5" />
+      {connectedFlash && <div className="connected-flash pointer-events-none absolute inset-0 z-10" />}
+      <AnimatePresence>
+        {failed && (
+          <motion.div
+            key="disconnected"
+            className="absolute inset-x-3 bottom-3 z-10 flex items-center gap-3 rounded-lg border border-nex-error/40 bg-nex-card/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24, transition: { duration: 0.15 } }}
+            transition={{ type: "spring", stiffness: 380, damping: 30 }}
+            role="alert"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-nex-error" />
+            <span className="min-w-0 flex-1 truncate text-nex-text">
+              {tab.status === "disconnected" ? "Disconnected" : "Connection failed"}
+              {tab.errorMessage && <span className="text-nex-muted"> · {tab.errorMessage}</span>}
+            </span>
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="shrink-0 rounded-md bg-nex-primary px-2.5 py-1 font-semibold text-white hover:bg-nex-primary/90"
+            >
+              Reconnect
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {tab.status === "connecting" && (
+          <motion.div
+            key="connecting"
+            className="pointer-events-none absolute inset-x-0 bottom-0 top-7 z-10 flex flex-col items-center justify-center gap-3 bg-nex-bg/75 backdrop-blur-[2px]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.25 } }}
+          >
+            <Logo className="h-12 w-12" motion="connecting" />
+            <span className="text-xs text-nex-muted">
+              Connecting to <span className="font-mono text-nex-text">{tab.username}@{tab.host}</span>…
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -594,6 +657,7 @@ export function TerminalWorkspace({
   onDuplicateTab,
   onCloseTab,
   onTabStatusChange,
+  onReconnectTab,
   broadcast,
   onToggleBroadcast,
   drag,
@@ -671,8 +735,8 @@ export function TerminalWorkspace({
             ? `Swap with ${occupantTitle}`
             : `Show here (hides ${occupantTitle})`;
     return (
-      <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-center bg-nex-primary/15 pt-12 ring-2 ring-inset ring-nex-primary">
-        <span className="rounded-lg bg-nex-card px-3 py-1.5 text-xs font-semibold text-nex-text shadow-lg ring-1 ring-nex-primary/50">
+      <div className="pointer-events-none absolute inset-0 z-20 flex animate-fade-in items-start justify-center bg-nex-primary/15 pt-12 ring-2 ring-inset ring-nex-primary">
+        <span className="animate-pop-in rounded-lg bg-nex-card px-3 py-1.5 text-xs font-semibold text-nex-text shadow-lg ring-1 ring-nex-primary/50">
           {text}
         </span>
       </div>
@@ -724,6 +788,7 @@ export function TerminalWorkspace({
           return (
             <div
               key={tab.sessionId}
+              // No enter animation: switching to an open session should be instant.
               className={slot === -1 ? "hidden" : "relative min-h-0 min-w-0"}
               style={cell ? { gridColumn: cell.column, gridRow: cell.row } : undefined}
               data-pane-slot={slot === -1 ? undefined : slot}
@@ -736,6 +801,7 @@ export function TerminalWorkspace({
                 highlight={multi && slot === focused}
                 onDuplicate={() => onDuplicateTab(tab.sessionId)}
                 onClose={() => onCloseTab(tab.sessionId)}
+                onReconnect={() => onReconnectTab(tab.sessionId)}
                 theme={theme}
                 fontFamily={fontFamily}
                 fontSize={fontSize}
@@ -757,7 +823,7 @@ export function TerminalWorkspace({
           id === null ? (
             <div
               key={`empty-${slot}`}
-              className="relative min-h-0 min-w-0"
+              className="relative min-h-0 min-w-0 animate-pane-in"
               style={{ gridColumn: grid.cells[slot].column, gridRow: grid.cells[slot].row }}
               data-pane-slot={slot}
               onMouseDown={() => onFocusPane(slot)}

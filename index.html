@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hatch — One Gateway. All Your Servers.</title>
+    <!--
+      No inline scripts or styles here: in the built app, Tauri hashes inline tags into the CSP,
+      which then blocks the styles xterm.js adds at runtime (terminal font and cursor).
+    -->
   </head>
   <body class="bg-nex-bg text-nex-text antialiased selection:bg-nex-primary/30 selection:text-nex-text">
     <div id="root"></div>

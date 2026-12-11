@@ -126,10 +126,27 @@ export function TunnelsView({
                     {t.forwardingType}
                   </span>
                 </div>
-                <div className="mt-1 font-mono text-nex-muted">
-                  {t.forwardingType === "dynamic"
-                    ? `SOCKS5 ${t.localHost}:${t.localPort}`
-                    : `${t.localHost}:${t.localPort} → ${t.remoteHost}:${t.remotePort}`}
+                <div className="mt-1 flex items-center gap-2 font-mono text-nex-muted">
+                  {t.forwardingType === "dynamic" ? (
+                    <span>SOCKS5 {t.localHost}:{t.localPort}</span>
+                  ) : (
+                    <>
+                      <span>
+                        {t.localHost}:{t.localPort}
+                      </span>
+                      {/* Active tunnels show traffic flowing from the local port to the remote end. */}
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-[2px] w-10 shrink-0 rounded-full ${
+                          t.isActive ? "tunnel-flow" : "bg-nex-border"
+                        }`}
+                      />
+                      <span className="sr-only">to</span>
+                      <span>
+                        {t.remoteHost}:{t.remotePort}
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="mt-1 text-[12px] text-nex-muted">
                   Gateway: {connLabel(t.connectionId)}
@@ -143,6 +160,9 @@ export function TunnelsView({
                       : "bg-nex-bg text-nex-muted"
                   }`}
                 >
+                  {t.isActive && (
+                    <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-nex-success align-middle" />
+                  )}
                   {t.isActive ? "Listening" : "Stopped"}
                 </span>
                 <button

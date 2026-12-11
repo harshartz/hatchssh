@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { LucideIcon } from "lucide-react";
 import {
   ChevronRight,
@@ -83,6 +84,8 @@ export function Sidebar({
   onMoveToGroup,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
+  // The session just favourited, so its star can pop (cleared after the animation).
+  const [poppedStar, setPoppedStar] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuEntry[] } | null>(null);
 
@@ -170,9 +173,10 @@ export function Sidebar({
   const renderItem = (c: ConnectionProfile) => {
     const open = openConnectionIds.has(c.id);
     return (
-      <li key={c.id} className="group relative">
+      <li key={c.id} className="group relative animate-row-in">
         <button
           type="button"
+          data-session-card
           onClick={() => onConnect(c)}
           onContextMenu={(e) => openItemMenu(e, c)}
           title={`Connect to ${c.username}@${c.host}:${c.port}`}
@@ -199,11 +203,22 @@ export function Sidebar({
         <div className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md bg-nex-card pl-1 group-focus-within:flex group-hover:flex">
           <button
             type="button"
-            onClick={() => onToggleFavorite(c.id)}
+            onClick={() => {
+              if (!c.isFavorite) {
+                setPoppedStar(c.id);
+                window.setTimeout(() => setPoppedStar((id) => (id === c.id ? null : id)), 600);
+              }
+              onToggleFavorite(c.id);
+            }}
             aria-label={c.isFavorite ? `Unfavorite ${c.name}` : `Favorite ${c.name}`}
-            className="rounded p-1 text-nex-muted hover:text-nex-warning"
+            className="relative rounded p-1 text-nex-muted hover:text-nex-warning"
           >
-            <Star className={`h-3.5 w-3.5 ${c.isFavorite ? "fill-nex-warning text-nex-warning" : ""}`} />
+            {poppedStar === c.id && <span className="star-burst" aria-hidden="true" />}
+            <Star
+              className={`h-3.5 w-3.5 ${c.isFavorite ? "fill-nex-warning text-nex-warning" : ""} ${
+                poppedStar === c.id ? "star-pop" : ""
+              }`}
+            />
           </button>
           <button
             type="button"
@@ -356,10 +371,16 @@ export function Sidebar({
                       </button>
                     </div>
                   </div>
+                  <AnimatePresence initial={false}>
                   {isOpen && (
-                    <ul
-                      className="ml-[15px] border-l pl-1.5"
+                    <motion.ul
+                      key="members"
+                      className="ml-[15px] overflow-hidden border-l pl-1.5"
                       style={{ borderColor: `${g.color}55` }}
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                     >
                       {members.length === 0 ? (
                         <li className="px-2.5 py-1.5 text-[12px] italic text-nex-muted/80">
@@ -368,8 +389,9 @@ export function Sidebar({
                       ) : (
                         members.map(renderItem)
                       )}
-                    </ul>
+                    </motion.ul>
                   )}
+                  </AnimatePresence>
                 </div>
               );
             })}

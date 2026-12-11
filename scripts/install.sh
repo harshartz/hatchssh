@@ -234,7 +234,11 @@ install_linux() {
       pkg="$(dpkg-deb -f "$TMP/$asset" Package)"
       need_root
       say "Installing with apt (may ask for your password)"
-      $SUDO apt-get install -y "$TMP/$asset" </dev/null
+      # --force reinstalls: apt skips a package whose version number is already installed,
+      # even when the build is different.
+      reinstall=()
+      $FORCE && reinstall=(--reinstall)
+      $SUDO apt-get install -y ${reinstall[@]+"${reinstall[@]}"} "$TMP/$asset" </dev/null
       write_receipt "$TAG" deb "$pkg" "$(command -v "$BIN_NAME" || echo "/usr/bin/$BIN_NAME")"
       ;;
     rpm)

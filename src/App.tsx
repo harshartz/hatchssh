@@ -24,6 +24,13 @@ import { SnippetsView } from "@/components/views/SnippetsView";
 import { HistoryView } from "@/components/views/HistoryView";
 import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
+import { themeTransition, trackSessionCardClicks, viewTransition } from "@/lib/motion";
+import { toast } from "@/lib/toast";
+import { forgetServerFeed } from "@/components/terminal/useServerFeeds";
+import { AnimatePresence, motion } from "motion/react";
+import { FadePresence } from "@/components/common/Motion";
+import { Toaster } from "@/components/common/Toaster";
+import { LaunchSplash } from "@/components/common/LaunchSplash";
 import {
   INITIAL_PANES,
   activeSession,
@@ -99,7 +106,19 @@ const DEFAULT_VAULT_STATUS: VaultStatus = {
 };
 
 export function App() {
-  const [section, setSection] = useState<NavSection>("home");
+  const [section, setSectionRaw] = useState<NavSection>("home");
+  /** Change screens with an animated view transition; opening the terminal zooms out of the clicked session. */
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  const setSection = useCallback((next: NavSection) => {
+    // Staying on the same screen (e.g. switching between open tabs) is instant: no transition.
+    if (next === sectionRef.current) {
+      setSectionRaw(next);
+      return;
+    }
+    viewTransition(() => setSectionRaw(next), next === "terminal" ? { zoomTo: "terminal-stage" } : {});
+  }, []);
+  useEffect(() => trackSessionCardClicks(), []);
   const [connections, setConnections] = useState<ConnectionProfile[]>([]);
   const [groups, setGroups] = useState<ServerGroup[]>([]);
   const [sshKeys, setSshKeys] = useState<SshKeyRecord[]>([]);
@@ -210,7 +229,14 @@ export function App() {
 
   const toggleTheme = async () => {
     const next: AppSettings = { ...settings, theme: theme === "dark" ? "light" : "dark" };
-    setSettings(next);
+    // Colours fade to the new theme. Set the root classes here too, not only in the
+    // effect below, so they change in the same frame as everything else.
+    themeTransition(() => {
+      setSettings(next);
+      const root = document.documentElement;
+      root.classList.toggle("light", next.theme === "light");
+      root.classList.toggle("dark", next.theme !== "light");
+    });
     if (isTauriRuntime()) {
       await api.updateSettings(next).catch((err) => setBannerNotice(String(err)));
     }
@@ -284,15 +310,21 @@ export function App() {
 
   /** Register a new tab and show it: in `pane` when given, else the next free pane. */
   const addTab = (tab: TerminalTab, pane?: number) => {
-    setTabs((prev) => {
-      // Number repeated titles (duplicates) so tabs stay distinguishable: "web", "web (2)".
-      const titles = new Set(prev.map((t) => t.title));
-      let title = tab.title;
-      for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
-      return [...prev, { ...tab, title }];
-    });
-    setPaneState((prev) => addSession(prev, tab.sessionId, pane));
-    setSection("terminal");
+    // One transition for all three updates, so the old screen is captured before any of them render.
+    viewTransition(
+      () => {
+        setTabs((prev) => {
+          // Number repeated titles (duplicates) so tabs stay distinguishable: "web", "web (2)".
+          const titles = new Set(prev.map((t) => t.title));
+          let title = tab.title;
+          for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
+          return [...prev, { ...tab, title }];
+        });
+        setPaneState((prev) => addSession(prev, tab.sessionId, pane));
+        setSectionRaw("terminal");
+      },
+      { zoomTo: "terminal-stage" }
+    );
   };
 
   const openQuickConnect = (pane?: number) => {
@@ -411,6 +443,7 @@ export function App() {
 
   const handleTabStatusChange = useCallback(
     (sessionId: string, status: SessionStatus, errorMessage?: string) => {
+      if (status === "disconnected" || status === "error") forgetServerFeed(sessionId);
       setTabs((prev) =>
         prev.map((t) =>
           t.sessionId === sessionId ? { ...t, status, errorMessage: errorMessage ?? t.errorMessage } : t
@@ -426,6 +459,7 @@ export function App() {
   ) => {
     const saved = await api.saveConnection(payload);
     await loadWorkspace();
+    toast(payload.id ? "Session updated" : "Session saved", { detail: `${saved.username}@${saved.host}` });
     if (connectAfter) {
       await handleConnect(saved);
     }
@@ -451,6 +485,7 @@ export function App() {
       await api.createGroup(name, null, color);
     }
     await loadWorkspace();
+    toast(groupModal ? "Group updated" : "Group created", { detail: name });
   };
 
   const handleDeleteGroup = async (group: ServerGroup) => {
@@ -506,6 +541,7 @@ export function App() {
         await api.closeSshSession(sessionId).catch(() => undefined);
       }
       quickPayloads.current.delete(sessionId);
+      forgetServerFeed(sessionId);
       const next = tabs.filter((t) => t.sessionId !== sessionId);
       setTabs(next);
       setPaneState((prev) =>
@@ -617,32 +653,53 @@ export function App() {
     !vaultStatus.unlocked;
 
   const terminalVisible = section === "terminal" && tabs.length > 0;
-  const monitorTab = tabs.find((t) => t.sessionId === activeTabId) ?? null;
+  // The monitor watches every session in a visible pane (all of them at once in a split view).
+  const monitorTabs = useMemo(
+    () =>
+      paneState.panes.flatMap((id) => {
+        const t = id ? tabs.find((x) => x.sessionId === id) : undefined;
+        return t ? [t] : [];
+      }),
+    [paneState.panes, tabs]
+  );
 
   return (
     <div className="flex h-screen w-screen bg-nex-bg text-nex-text">
-      {!isFullscreen && (
-        <Sidebar
-          connections={connections}
-          groups={groups}
-          openConnectionIds={openConnectionIds}
-          activeSection={section}
-          onSelectSection={setSection}
-          onConnect={(p) => void handleConnect(p)}
-          onQuickConnect={() => openQuickConnect()}
-          onNewSession={openNewSession}
-          onEdit={(p) => {
-            setEditingProfile(p);
-            setModalOpen(true);
-          }}
-          onDelete={(id) => void handleDeleteConnection(id)}
-          onToggleFavorite={(id) => void handleToggleFavorite(id)}
-          onNewGroup={() => setGroupModal(null)}
-          onEditGroup={(g) => setGroupModal(g)}
-          onDeleteGroup={(g) => void handleDeleteGroup(g)}
-          onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
-        />
-      )}
+      {/* Full screen: the sidebar slides away instead of snapping. It keeps its space until it has left,
+          so the terminal resizes once instead of on every frame. */}
+      <AnimatePresence initial={false}>
+        {!isFullscreen && (
+          <motion.div
+            key="sidebar"
+            className="flex shrink-0"
+            initial={{ x: "-100%", opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: "-100%", opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <Sidebar
+              connections={connections}
+              groups={groups}
+              openConnectionIds={openConnectionIds}
+              activeSection={section}
+              onSelectSection={setSection}
+              onConnect={(p) => void handleConnect(p)}
+              onQuickConnect={() => openQuickConnect()}
+              onNewSession={openNewSession}
+              onEdit={(p) => {
+                setEditingProfile(p);
+                setModalOpen(true);
+              }}
+              onDelete={(id) => void handleDeleteConnection(id)}
+              onToggleFavorite={(id) => void handleToggleFavorite(id)}
+              onNewGroup={() => setGroupModal(null)}
+              onEditGroup={(g) => setGroupModal(g)}
+              onDeleteGroup={(g) => void handleDeleteGroup(g)}
+              onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
@@ -685,10 +742,10 @@ export function App() {
         )}
 
         <div className="flex min-h-0 flex-1">
-          <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <main className="vt-main relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* Terminals stay mounted underneath other views so sessions keep streaming. */}
             {tabs.length > 0 && (
-              <div className={terminalVisible ? "h-full animate-fade-in" : "hidden"}>
+              <div id="terminal-stage" className={terminalVisible ? "vt-fallback h-full animate-fade-in" : "hidden"}>
                 <TerminalWorkspace
                   tabs={tabs}
                   paneState={paneState}
@@ -712,13 +769,14 @@ export function App() {
                   onDuplicateTab={(id) => void handleDuplicateTab(id)}
                   onCloseTab={(id) => void requestCloseTab(id)}
                   onTabStatusChange={handleTabStatusChange}
+                  onReconnectTab={(id) => void handleReconnectTab(id)}
                 />
               </div>
             )}
 
             {!terminalVisible && (
               // Keyed by section so each view switch replays the enter animation.
-              <div key={section === "terminal" ? "home" : section} className="h-full animate-view-in">
+              <div key={section === "terminal" ? "home" : section} className="vt-fallback h-full animate-view-in">
                 {(section === "home" || (section === "terminal" && tabs.length === 0)) && (
                   <HomeView
                     connections={connections}
@@ -751,6 +809,7 @@ export function App() {
                     onSaveTunnel={async (payload) => {
                       await api.saveTunnel(payload);
                       await loadWorkspace();
+                      toast("Tunnel saved", { detail: payload.name });
                     }}
                     onDeleteTunnel={async (id) => {
                       await api.deleteTunnel(id);
@@ -837,13 +896,33 @@ export function App() {
               </div>
             )}
           </main>
-          {terminalVisible && monitorOpen && (
-            <MonitorPanel tab={monitorTab} onClose={() => setMonitorOpen(false)} />
-          )}
+          {/* The monitor slides in from the right (transform only, so the terminal resizes once). */}
+          <AnimatePresence initial={false}>
+            {terminalVisible && monitorOpen && (
+              <motion.div
+                key="monitor"
+                className="flex shrink-0"
+                initial={{ x: "100%", opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={{ x: "100%", opacity: 0 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <MonitorPanel
+                  tabs={monitorTabs}
+                  focusedId={activeTabId}
+                  onFocusSession={(id) => {
+                    const slot = paneState.panes.indexOf(id);
+                    if (slot >= 0) handleFocusPane(slot);
+                  }}
+                  onClose={() => setMonitorOpen(false)}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
-      {modalOpen && (
+      <FadePresence show={modalOpen}>
         <ConnectionModal
           initial={editingProfile}
           groups={groups}
@@ -858,38 +937,41 @@ export function App() {
             return `${res.message} (${res.latencyMs} ms)`;
           }}
         />
-      )}
+      </FadePresence>
 
-      {groupModal !== undefined && (
+      <FadePresence show={groupModal !== undefined}>
         <GroupModal
-          initial={groupModal}
+          initial={groupModal ?? null}
           onClose={() => setGroupModal(undefined)}
           onSave={handleSaveGroup}
         />
-      )}
+      </FadePresence>
 
       {drag && <DragGhost drag={drag} hint={dragHint} />}
 
       <ConfirmHost />
+      <Toaster />
+      <LaunchSplash />
 
-      {sessionSearchOpen && (
+      <FadePresence show={sessionSearchOpen}>
         <SessionSearch
           connections={connections}
           openConnectionIds={openConnectionIds}
           onConnect={(p, forceNew) => void handleConnect(p, { forceNew })}
           onClose={() => setSessionSearchOpen(false)}
         />
-      )}
+      </FadePresence>
 
-      {quickConnectOpen && (
+      <FadePresence show={quickConnectOpen}>
         <QuickConnectModal
           defaultPort={settings.defaultSshPort}
           onClose={() => setQuickConnectOpen(false)}
           onConnect={(payload, save) => handleQuickConnect(payload, save, quickConnectPane)}
         />
-      )}
+      </FadePresence>
 
-      {hostKeyPrompt && (
+      <FadePresence show={hostKeyPrompt !== null}>
+        {hostKeyPrompt && (
         <HostKeyModal
           prompt={hostKeyPrompt}
           onDecision={async (trust) => {
@@ -898,16 +980,17 @@ export function App() {
             await loadWorkspace();
           }}
         />
-      )}
+        )}
+      </FadePresence>
 
-      {showVaultLockScreen && (
+      <FadePresence show={showVaultLockScreen}>
         <MasterPasswordModal
           onUnlock={async (password) => {
             const status = await api.unlockVault(password);
             setVaultStatus(status);
           }}
         />
-      )}
+      </FadePresence>
     </div>
   );
 }
