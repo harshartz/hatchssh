@@ -2,6 +2,29 @@
 
 All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 
+## [Unreleased]
+### Added
+- Round button on the edge of the sidebar (and Ctrl+Shift+S) to close and open the sidebar; the choice is remembered.
+- Automatic reconnect: a dropped session comes back in the same tab, with its scrollback and folder.
+- Confirmation before dangerous commands (`rm -rf`, `reboot`, `DROP TABLE`…), stricter on servers tagged `production`, `prod` or `live`.
+- Alerts for high CPU, memory and disk use, and for disks that are about to fill up.
+- Notification when a command over 15 seconds finishes while you are elsewhere.
+- Inline command suggestions from what you've run on each server.
+- Command palette (Ctrl+K, or Ctrl+Shift+K in a terminal) for servers, commands, snippets and actions.
+- Import servers from `~/.ssh/config`, and connect through jump hosts (`ProxyJump=name` in a session's SSH options).
+- Servers are recognised (system, Docker, Nginx, databases) and matching commands offered.
+- Workspaces: save open servers with their pane layout and reopen them together.
+- Clickable IP addresses, paths and errors in terminal output.
+- Settings > Smart features, with a switch for each of these.
+
+### Changed
+- The server monitor plots CPU and memory history on one graph.
+- New sessions take keyboard focus as soon as they open.
+
+### Fixed
+- A tab no longer stays green when the network drops: within about 15 seconds it turns amber and says "not responding", and goes green again if the connection returns.
+- Text copied from the terminal now pastes into browsers and other Wayland apps on Linux.
+
 ## [0.3.0] - 2026-12-11
 ### Added
 - Launch splash: dots link up into the Hatch logo, then fade into the app.
