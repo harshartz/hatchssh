@@ -1,12 +1,17 @@
 import { useState } from "react";
-import { Check, Copy, KeyRound, Plus, ShieldCheck, Trash2, X } from "lucide-react";
-import type { SshKeyRecord, UpsertSshKeyPayload } from "@/types/nexssh";
+import { Check, Copy, FileKey, KeyRound, Plus, ShieldCheck, Trash2, Upload, X } from "lucide-react";
+import type { ConnectionProfile, SshKeyRecord, UpsertSshKeyPayload } from "@/types/nexssh";
+import { copyText } from "@/lib/clipboard";
+import { GenerateKeyDialog, InstallKeyDialog, type GenerateKeyInput } from "./KeyDialogs";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface SshKeysViewProps {
   keys: SshKeyRecord[];
   onSaveKey: (payload: UpsertSshKeyPayload) => Promise<void>;
   onDeleteKey: (id: string) => Promise<void>;
+  connections: ConnectionProfile[];
+  onGenerateKey: (key: GenerateKeyInput) => Promise<void>;
+  onInstallKey: (key: SshKeyRecord, connection: ConnectionProfile, useForLogin: boolean) => Promise<void>;
 }
 
 async function computeOpenSshFingerprint(publicKey: string): Promise<string | null> {
@@ -27,7 +32,16 @@ async function computeOpenSshFingerprint(publicKey: string): Promise<string | nu
   }
 }
 
-export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) {
+export function SshKeysView({
+  keys,
+  onSaveKey,
+  onDeleteKey,
+  connections,
+  onGenerateKey,
+  onInstallKey,
+}: SshKeysViewProps) {
+  const [generating, setGenerating] = useState(false);
+  const [installing, setInstalling] = useState<SshKeyRecord | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
   const [algorithm, setAlgorithm] = useState<"ed25519" | "rsa">("ed25519");
@@ -87,7 +101,7 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
   };
 
   const copyPublicKey = async (key: SshKeyRecord) => {
-    await navigator.clipboard?.writeText(key.publicKey).catch(() => undefined);
+    await copyText(key.publicKey);
     setCopiedId(key.id);
     setTimeout(() => setCopiedId(null), 1800);
   };
@@ -98,20 +112,30 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
         <div>
           <h1 className="text-xl font-bold text-nex-text">SSH Key Vault</h1>
           <p className="text-xs text-nex-muted">
-            Import and manage Ed25519 and RSA key pairs. Private keys stay protected in OS keyring / encrypted vault.
+            Create, import and manage Ed25519 and RSA key pairs. Private keys stay protected in OS keyring / encrypted vault.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            resetForm();
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 rounded-lg bg-nex-primary px-3.5 py-2 text-xs font-semibold text-white hover:bg-nex-primary/90"
-        >
-          <Plus className="h-4 w-4" />
-          Import SSH Key
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-nex-border bg-nex-card px-3.5 py-2 text-xs font-semibold text-nex-text hover:border-nex-primary"
+          >
+            <FileKey className="h-4 w-4" />
+            Import SSH Key
+          </button>
+          <button
+            type="button"
+            onClick={() => setGenerating(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-nex-primary px-3.5 py-2 text-xs font-semibold text-white hover:bg-nex-primary/90"
+          >
+            <Plus className="h-4 w-4" />
+            Create Key
+          </button>
+        </div>
       </div>
 
       {keys.length === 0 ? (
@@ -119,7 +143,7 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
           <KeyRound className="mx-auto mb-3 h-9 w-9 text-nex-accent" />
           <p className="text-sm font-semibold text-nex-text">No Managed Keys Yet</p>
           <p className="mt-1 text-xs text-nex-muted">
-            Import an existing OpenSSH public/private key pair to bind it securely to connection profiles.
+            Create a key and add it to your servers, or import one you already have.
           </p>
         </div>
       ) : (
@@ -146,6 +170,14 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
                 {k.description && <div className="mt-1 text-xs text-nex-muted">{k.description}</div>}
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInstalling(k)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-nex-border bg-nex-bg px-2.5 py-1.5 text-xs text-nex-text hover:border-nex-accent"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Add to Server
+                </button>
                 <button
                   type="button"
                   onClick={() => void copyPublicKey(k)}
@@ -179,6 +211,16 @@ export function SshKeysView({ keys, onSaveKey, onDeleteKey }: SshKeysViewProps) 
             </div>
           ))}
         </div>
+      )}
+
+      {generating && <GenerateKeyDialog onGenerate={onGenerateKey} onClose={() => setGenerating(false)} />}
+      {installing && (
+        <InstallKeyDialog
+          sshKey={installing}
+          connections={connections}
+          onInstall={(connection, useForLogin) => onInstallKey(installing, connection, useForLogin)}
+          onClose={() => setInstalling(null)}
+        />
       )}
 
       {modalOpen && (

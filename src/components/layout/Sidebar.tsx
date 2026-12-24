@@ -248,7 +248,7 @@ export function Sidebar({
   );
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-r border-nex-border bg-nex-sidebar">
+    <aside className="flex h-full w-72 shrink-0 flex-col bg-nex-sidebar">
       <div className="flex items-center justify-between px-4 pb-3 pt-4">
         <button
           type="button"

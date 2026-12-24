@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { App } from "./App";
 import { HostKeyModal } from "@/components/security/HostKeyModal";
@@ -43,6 +43,41 @@ describe("Hatch Application Shell", () => {
     expect(screen.getByRole("searchbox", { name: "Search sessions" })).toBeInTheDocument();
     expect(screen.getByText(/No saved sessions yet/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Connect to a server" })).toBeInTheDocument();
+  });
+
+  it("closes and reopens the sidebar, remembering the choice", async () => {
+    // Newer Node versions shadow jsdom's localStorage with one that needs a file, so use our own.
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    });
+    const { unmount } = render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+    await waitFor(() => expect(screen.queryByRole("searchbox", { name: "Search sessions" })).not.toBeInTheDocument());
+
+    unmount();
+    render(<App />);
+    expect(screen.queryByRole("searchbox", { name: "Search sessions" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    expect(screen.getByRole("searchbox", { name: "Search sessions" })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "S", ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("button", { name: "Open sidebar" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "S", ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("button", { name: "Close sidebar" })).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the command palette with Ctrl+K and runs the chosen action", async () => {
+    render(<App />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const search = within(dialog).getByRole("combobox");
+    fireEvent.change(search, { target: { value: "ssh keys" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByText("SSH Key Vault")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument());
   });
 
   it("validates the quick connect form and toggles Save & Connect", () => {
@@ -106,7 +141,14 @@ describe("Hatch Application Shell", () => {
     expect(screen.getByText("Shell Snippets")).toBeInTheDocument();
 
     fireEvent.click(within(tools).getByRole("button", { name: "Settings" }));
-    expect(screen.getByText("Application Settings")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "Settings" }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Smart features" }));
+    const guard = screen.getByRole("switch", { name: "Ask before dangerous commands" });
+    expect(guard).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(guard);
+    expect(guard).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(guard);
   });
 
   it("renders HostKeyModal MITM warning for changed fingerprints", () => {

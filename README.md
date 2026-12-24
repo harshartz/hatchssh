@@ -82,8 +82,14 @@ Hatch was called NEXSSH before v0.2.0. To upgrade, run `nexssh update` once, or 
 - **Secure credential storage**: passwords and keys go to the OS keyring (Secret Service, macOS Keychain, Windows Credential Manager) or an Argon2id + AES-256-GCM encrypted vault. Nothing is stored in plain text.
 - **Host-key verification** against known hosts, with a clear warning when a key changes.
 - Encrypted backup and restore, a command library and snippets.
-
-**Planned:** remote SFTP browsing and transfers, live port forwarding, in-app key generation.
+- **SFTP**: browse local and remote files side by side, and upload or download files and folders.
+- **Port forwarding**: local (-L), remote (-R) and SOCKS5 (-D) tunnels that reconnect on their own and can start with a session.
+- **SSH keys**: create Ed25519 or RSA keys, and add them to a server in one step.
+- **Automatic reconnect** into the same tab and folder when a connection drops.
+- **Command guard**: asks before dangerous commands, more strictly on servers tagged `production`, `prod` or `live`.
+- **Alerts** for CPU, memory and disk, and a notification when a long command finishes.
+- **Command palette**, inline command suggestions, clickable output and saved **workspaces**.
+- **Import from `~/.ssh/config`** with **jump hosts** and proxy commands (`ProxyJump=name` or `ProxyCommand=…` in a session's SSH options).
 
 ### Keyboard shortcuts
 
@@ -95,6 +101,9 @@ Hatch was called NEXSSH before v0.2.0. To upgrade, run `nexssh update` once, or 
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session |
 | `Ctrl+Alt+Arrow` | Move focus between panes |
 | `F11` / `Ctrl+Shift+Enter` | Full screen |
+| `Ctrl+K` (`Ctrl+Shift+K` in a terminal) | Command palette |
+| `→` or `End` | Accept the suggested command |
+| `Ctrl+Shift+S` | Open / close the sidebar |
 | `Ctrl+Shift+M` | Toggle the server monitor |
 | `Ctrl+Shift+B` | Type in all visible panes at once (broadcast) |
 | `Ctrl+F` (full screen) | Search saved sessions and connect |

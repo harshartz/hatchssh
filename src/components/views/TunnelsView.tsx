@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Edit2, Network, Plus, Trash2, X } from "lucide-react";
-import type { ConnectionProfile, TunnelProfile, UpsertTunnelPayload } from "@/types/nexssh";
+import { Edit2, Loader2, Network, Play, Plus, Square, Trash2, X } from "lucide-react";
+import type { ConnectionProfile, TunnelProfile, TunnelState, UpsertTunnelPayload } from "@/types/nexssh";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 
 interface TunnelsViewProps {
@@ -8,13 +8,25 @@ interface TunnelsViewProps {
   connections: ConnectionProfile[];
   onSaveTunnel: (payload: UpsertTunnelPayload) => Promise<void>;
   onDeleteTunnel: (id: string) => Promise<void>;
+  onStartTunnel: (id: string) => Promise<void>;
+  onStopTunnel: (id: string) => Promise<void>;
 }
+
+const STATES: Record<TunnelState, { label: string; tone: string }> = {
+  stopped: { label: "Stopped", tone: "bg-nex-bg text-nex-muted" },
+  starting: { label: "Starting…", tone: "bg-nex-warning/15 text-nex-warning" },
+  running: { label: "Running", tone: "bg-nex-success/15 text-nex-success" },
+  reconnecting: { label: "Reconnecting…", tone: "bg-nex-warning/15 text-nex-warning" },
+  error: { label: "Failed", tone: "bg-nex-error/15 text-nex-error" },
+};
 
 export function TunnelsView({
   tunnels,
   connections,
   onSaveTunnel,
   onDeleteTunnel,
+  onStartTunnel,
+  onStopTunnel,
 }: TunnelsViewProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -25,6 +37,7 @@ export function TunnelsView({
   const [localPort, setLocalPort] = useState(5432);
   const [remoteHost, setRemoteHost] = useState("127.0.0.1");
   const [remotePort, setRemotePort] = useState(5432);
+  const [autoStart, setAutoStart] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -37,6 +50,7 @@ export function TunnelsView({
     setLocalPort(5432);
     setRemoteHost("127.0.0.1");
     setRemotePort(5432);
+    setAutoStart(false);
     setError(null);
     setModalOpen(true);
   };
@@ -50,6 +64,7 @@ export function TunnelsView({
     setLocalPort(t.localPort);
     setRemoteHost(t.remoteHost);
     setRemotePort(t.remotePort);
+    setAutoStart(t.autoStart);
     setError(null);
     setModalOpen(true);
   };
@@ -71,6 +86,7 @@ export function TunnelsView({
         localPort: Number(localPort) || 1080,
         remoteHost: forwardingType === "dynamic" ? "127.0.0.1" : remoteHost.trim() || "127.0.0.1",
         remotePort: forwardingType === "dynamic" ? 0 : Number(remotePort) || 80,
+        autoStart,
       });
       setModalOpen(false);
     } catch (err) {
@@ -91,7 +107,7 @@ export function TunnelsView({
         <div>
           <h1 className="text-xl font-bold text-nex-text">SSH Port Forwarding & SOCKS Tunnels</h1>
           <p className="text-xs text-nex-muted">
-            Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) tunnels with automatic cleanup on exit.
+            Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) tunnels. They reconnect on their own and stop when Hatch closes.
           </p>
         </div>
         <button
@@ -119,52 +135,47 @@ export function TunnelsView({
               key={t.id}
               className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-nex-border bg-nex-card p-4 text-xs"
             >
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-nex-text">{t.name}</span>
                   <span className="rounded bg-nex-bg px-2 py-0.5 text-[12px] font-semibold uppercase text-nex-accent">
                     {t.forwardingType}
                   </span>
                 </div>
-                <div className="mt-1 flex items-center gap-2 font-mono text-nex-muted">
-                  {t.forwardingType === "dynamic" ? (
-                    <span>SOCKS5 {t.localHost}:{t.localPort}</span>
-                  ) : (
-                    <>
-                      <span>
-                        {t.localHost}:{t.localPort}
-                      </span>
-                      {/* Active tunnels show traffic flowing from the local port to the remote end. */}
-                      <span
-                        aria-hidden="true"
-                        className={`inline-block h-[2px] w-10 shrink-0 rounded-full ${
-                          t.isActive ? "tunnel-flow" : "bg-nex-border"
-                        }`}
-                      />
-                      <span className="sr-only">to</span>
-                      <span>
-                        {t.remoteHost}:{t.remotePort}
-                      </span>
-                    </>
-                  )}
-                </div>
+                <TunnelRoute tunnel={t} />
                 <div className="mt-1 text-[12px] text-nex-muted">
                   Gateway: {connLabel(t.connectionId)}
+                  {t.autoStart && " · starts with its session"}
                 </div>
+                {t.message && (t.status === "error" || t.status === "reconnecting") && (
+                  <div className={`mt-1 text-[12px] ${t.status === "error" ? "text-nex-error" : "text-nex-warning"}`}>
+                    {t.message}
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-1 font-semibold ${
+              <div className="flex shrink-0 items-center gap-2">
+                <span className={`rounded-full px-2.5 py-1 font-semibold ${STATES[t.status].tone}`} role="status">
+                  {t.status === "running" && (
+                    <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-nex-success align-middle" />
+                  )}
+                  {(t.status === "starting" || t.status === "reconnecting") && (
+                    <Loader2 className="mr-1.5 inline h-3 w-3 animate-spin align-[-2px]" />
+                  )}
+                  {STATES[t.status].label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void (t.isActive ? onStopTunnel(t.id) : onStartTunnel(t.id))}
+                  aria-label={`${t.isActive ? "Stop" : "Start"} ${t.name}`}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition ${
                     t.isActive
-                      ? "bg-nex-success/15 text-nex-success"
-                      : "bg-nex-bg text-nex-muted"
+                      ? "border border-nex-border text-nex-text hover:border-nex-error hover:text-nex-error"
+                      : "bg-nex-primary text-white hover:bg-nex-primary/90"
                   }`}
                 >
-                  {t.isActive && (
-                    <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-nex-success align-middle" />
-                  )}
-                  {t.isActive ? "Listening" : "Stopped"}
-                </span>
+                  {t.isActive ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {t.isActive ? "Stop" : "Start"}
+                </button>
                 <button
                   type="button"
                   onClick={() => openEdit(t)}
@@ -255,7 +266,7 @@ export function TunnelsView({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-nex-muted">Local Bind Host</label>
+                  <label className="mb-1 block text-nex-muted">{forwardingType === "remote" ? "Send To Host" : "Local Bind Host"}</label>
                   <input
                     type="text"
                     value={localHost}
@@ -264,7 +275,7 @@ export function TunnelsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-nex-muted">Local Port</label>
+                  <label className="mb-1 block text-nex-muted">{forwardingType === "remote" ? "Send To Port" : "Local Port"}</label>
                   <input
                     type="number"
                     min={1}
@@ -278,7 +289,7 @@ export function TunnelsView({
               {forwardingType !== "dynamic" && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-nex-muted">Remote Host</label>
+                    <label className="mb-1 block text-nex-muted">{forwardingType === "remote" ? "Listen On (server)" : "Remote Host"}</label>
                     <input
                       type="text"
                       value={remoteHost}
@@ -287,7 +298,7 @@ export function TunnelsView({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-nex-muted">Remote Port</label>
+                    <label className="mb-1 block text-nex-muted">{forwardingType === "remote" ? "Server Port" : "Remote Port"}</label>
                     <input
                       type="number"
                       min={1}
@@ -299,6 +310,15 @@ export function TunnelsView({
                   </div>
                 </div>
               )}
+              <label className="flex cursor-pointer items-center gap-2 text-nex-text">
+                <input
+                  type="checkbox"
+                  checked={autoStart}
+                  onChange={(e) => setAutoStart(e.target.checked)}
+                  className="h-4 w-4 accent-nex-primary"
+                />
+                Start when I connect to this server
+              </label>
             </div>
             <div className="flex justify-end gap-2 border-t border-nex-border px-6 py-4 text-xs">
               <button
@@ -320,6 +340,27 @@ export function TunnelsView({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Where connections come in and where they come out, in the direction they travel. */
+function TunnelRoute({ tunnel: t }: { tunnel: TunnelProfile }) {
+  const local = `${t.localHost}:${t.localPort}`;
+  const remote = `${t.remoteHost}:${t.remotePort}`;
+  if (t.forwardingType === "dynamic") {
+    return <div className="mt-1 font-mono text-nex-muted">SOCKS5 {local}</div>;
+  }
+  const fromServer = t.forwardingType === "remote";
+  return (
+    <div className="mt-1 flex items-center gap-2 font-mono text-nex-muted">
+      <span>{fromServer ? `server ${remote}` : local}</span>
+      <span
+        aria-hidden="true"
+        className={`inline-block h-[2px] w-10 shrink-0 rounded-full ${t.status === "running" ? "tunnel-flow" : "bg-nex-border"}`}
+      />
+      <span className="sr-only">to</span>
+      <span>{fromServer ? local : remote}</span>
     </div>
   );
 }

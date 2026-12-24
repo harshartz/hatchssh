@@ -23,7 +23,7 @@ use tokio::sync::Mutex;
 use crate::db::{ConnectionProfile, Database};
 use crate::error::{AppError, AppResult};
 use crate::ssh_engine::{
-    connect_and_authenticate, AuthCredentials, NexsshClientHandler, SessionManager,
+    connect_and_authenticate, ConnectAuth, NexsshClientHandler, SessionManager,
 };
 
 const COPY_CHUNK: usize = 256 * 1024;
@@ -59,7 +59,7 @@ impl SftpManager {
         db: &Arc<StdMutex<Database>>,
         ssh: &Arc<SessionManager>,
         profile: &ConnectionProfile,
-        credentials: impl FnOnce() -> AppResult<AuthCredentials>,
+        credentials: impl FnOnce() -> AppResult<ConnectAuth>,
     ) -> AppResult<Arc<SftpConnection>> {
         let mut conns = self.conns.lock().await;
         if let Some(conn) = conns.get(&profile.id) {
@@ -101,7 +101,7 @@ async fn open_sftp(
     db: &Arc<StdMutex<Database>>,
     ssh: &Arc<SessionManager>,
     profile: &ConnectionProfile,
-    credentials: AuthCredentials,
+    credentials: ConnectAuth,
 ) -> AppResult<SftpConnection> {
     let handle = connect_and_authenticate(app, db, ssh, profile, credentials).await?;
     let channel = handle

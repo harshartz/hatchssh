@@ -137,7 +137,15 @@ pub struct TunnelProfile {
     pub local_port: u16,
     pub remote_host: String,
     pub remote_port: u16,
+    /// Start together with a session to its server.
+    #[serde(default)]
+    pub auto_start: bool,
     pub is_active: bool,
+    /// Filled in from the running tunnels (see `tunnels.rs`).
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +159,8 @@ pub struct UpsertTunnelPayload {
     pub local_port: u16,
     pub remote_host: String,
     pub remote_port: u16,
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,6 +292,16 @@ impl Database {
 
     fn migrate(&self) -> AppResult<()> {
         self.conn.execute_batch(INITIAL_MIGRATION)?;
+        let has_auto_start: bool = self.conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('tunnels') WHERE name = 'auto_start'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_auto_start {
+            self.conn.execute_batch(
+                "ALTER TABLE tunnels ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
         Ok(())
     }
 
@@ -858,6 +878,16 @@ impl Database {
         Ok(self.get_ssh_key_with_ref(&id)?.record)
     }
 
+    /// Make a saved session log in with a managed key.
+    pub fn use_ssh_key(&self, connection_id: &str, key_id: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE connections SET auth_method = 'private_key', ssh_key_id = ?2, identity_file = NULL, updated_at = ?3
+             WHERE id = ?1",
+            params![connection_id, key_id, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_ssh_key(&self, id: &str) -> AppResult<String> {
         let key = self.get_ssh_key_with_ref(id)?;
         self.conn
@@ -867,7 +897,7 @@ impl Database {
 
     pub fn list_tunnels(&self) -> AppResult<Vec<TunnelProfile>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port FROM tunnels ORDER BY name ASC",
+            "SELECT id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, auto_start FROM tunnels ORDER BY name ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(TunnelProfile {
@@ -879,7 +909,10 @@ impl Database {
                 local_port: row.get(5)?,
                 remote_host: row.get(6)?,
                 remote_port: row.get(7)?,
+                auto_start: row.get::<_, i64>(8)? != 0,
                 is_active: false,
+                status: "stopped".into(),
+                message: None,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
@@ -906,8 +939,8 @@ impl Database {
                 payload.remote_host.trim().to_string()
             };
         self.conn.execute(
-            "INSERT INTO tunnels (id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO tunnels (id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, created_at, auto_start)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                 connection_id = excluded.connection_id,
                 name = excluded.name,
@@ -915,7 +948,8 @@ impl Database {
                 local_host = excluded.local_host,
                 local_port = excluded.local_port,
                 remote_host = excluded.remote_host,
-                remote_port = excluded.remote_port",
+                remote_port = excluded.remote_port,
+                auto_start = excluded.auto_start",
             params![
                 id,
                 payload.connection_id,
@@ -925,7 +959,8 @@ impl Database {
                 payload.local_port,
                 remote_host,
                 payload.remote_port,
-                created_at
+                created_at,
+                payload.auto_start
             ],
         )?;
         Ok(TunnelProfile {
@@ -937,7 +972,10 @@ impl Database {
             local_port: payload.local_port,
             remote_host,
             remote_port: payload.remote_port,
+            auto_start: payload.auto_start,
             is_active: false,
+            status: "stopped".into(),
+            message: None,
         })
     }
 
@@ -1326,9 +1364,9 @@ impl Database {
 
         for t in &data.tunnels {
             tx.execute(
-                "INSERT INTO tunnels (id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, local_port = excluded.local_port, remote_port = excluded.remote_port",
+                "INSERT INTO tunnels (id, connection_id, name, forwarding_type, local_host, local_port, remote_host, remote_port, created_at, auto_start)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, local_port = excluded.local_port, remote_port = excluded.remote_port, auto_start = excluded.auto_start",
                 params![
                     t.id,
                     t.connection_id,
@@ -1338,7 +1376,8 @@ impl Database {
                     t.local_port,
                     t.remote_host,
                     t.remote_port,
-                    now
+                    now,
+                    t.auto_start
                 ],
             )?;
         }
@@ -1481,6 +1520,7 @@ mod tests {
                 local_port: 15432,
                 remote_host: "127.0.0.1".into(),
                 remote_port: 5432,
+                auto_start: true,
             })
             .unwrap();
         assert_eq!(db.list_tunnels().unwrap().len(), 1);

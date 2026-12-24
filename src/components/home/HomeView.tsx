@@ -1,9 +1,10 @@
 import { lazy, Suspense } from "react";
-import { Clock } from "lucide-react";
+import { Clock, FileDown, LayoutGrid, X } from "lucide-react";
 import { Logo } from "@/components/layout/Logo";
 import { QuickConnectForm, type QuickConnectSaveOptions } from "@/components/connections/QuickConnectForm";
 import type { ConnectionProfile, QuickConnectPayload } from "@/types/nexssh";
 import { useHomeBackground } from "@/lib/preferences";
+import type { Workspace } from "@/lib/smart/workspaces";
 
 // Three.js loads only when the home screen first shows the background.
 const NetworkBackground = lazy(() => import("./NetworkBackground"));
@@ -13,9 +14,22 @@ interface HomeViewProps {
   defaultPort: number;
   onConnect: (profile: ConnectionProfile) => void;
   onQuickConnect: (payload: QuickConnectPayload, save: QuickConnectSaveOptions | null) => Promise<void>;
+  workspaces: Workspace[];
+  onOpenWorkspace: (workspace: Workspace) => void;
+  onRemoveWorkspace: (id: string) => void;
+  onImportSshConfig: () => void;
 }
 
-export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }: HomeViewProps) {
+export function HomeView({
+  connections,
+  defaultPort,
+  onConnect,
+  onQuickConnect,
+  workspaces,
+  onOpenWorkspace,
+  onRemoveWorkspace,
+  onImportSshConfig,
+}: HomeViewProps) {
   const recent = connections
     .filter((c) => c.lastConnectedAt)
     .sort((a, b) => (b.lastConnectedAt ?? "").localeCompare(a.lastConnectedAt ?? ""))
@@ -42,6 +56,45 @@ export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }
           <QuickConnectForm defaultPort={defaultPort} onConnect={onQuickConnect} />
         </div>
 
+        {connections.length === 0 && (
+          <button
+            type="button"
+            onClick={onImportSshConfig}
+            className="mx-auto mt-4 flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-nex-muted transition hover:bg-nex-card hover:text-nex-text"
+          >
+            <FileDown className="h-3.5 w-3.5" /> Import servers from ~/.ssh/config
+          </button>
+        )}
+
+        {workspaces.length > 0 && (
+          <div className="mt-6">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-nex-muted">
+              <LayoutGrid className="h-3.5 w-3.5" /> Workspaces
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {workspaces.map((w) => (
+                <span
+                  key={w.id}
+                  className="flex max-w-full items-center rounded-lg border border-nex-border bg-nex-bg/60 text-sm text-nex-text backdrop-blur-sm transition hover:border-nex-primary/50 hover:bg-nex-card"
+                >
+                  <button type="button" onClick={() => onOpenWorkspace(w)} className="truncate py-1.5 pl-3 pr-1 font-medium">
+                    {w.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveWorkspace(w.id)}
+                    aria-label={`Remove workspace ${w.name}`}
+                    title="Remove workspace (the servers stay saved)"
+                    className="rounded p-1.5 text-nex-muted hover:text-nex-error"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {recent.length > 0 && (
           <div className="mt-6">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-nex-muted">
@@ -67,6 +120,7 @@ export function HomeView({ connections, defaultPort, onConnect, onQuickConnect }
         )}
 
         <p className="mt-8 text-center text-[12px] text-nex-muted/80">
+          <kbd className="font-mono">Ctrl+K</kbd> search everything ·{" "}
           <kbd className="font-mono">Ctrl+Shift+T</kbd> quick connect ·{" "}
           <kbd className="font-mono">F11</kbd> or{" "}
           <kbd className="font-mono">Ctrl+Shift+Enter</kbd> full screen

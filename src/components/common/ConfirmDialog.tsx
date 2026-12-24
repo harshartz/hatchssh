@@ -10,6 +10,8 @@ export interface ConfirmOptions {
   /** Red styling for destructive actions (delete, close a live session). */
   danger?: boolean;
   icon?: LucideIcon;
+  /** Focus Cancel, so a repeated Enter can't confirm by accident. */
+  focusCancel?: boolean;
 }
 
 type Request = ConfirmOptions & { resolve: (ok: boolean) => void };
@@ -33,6 +35,7 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
 export function ConfirmHost() {
   const [queue, setQueue] = useState<Request[]>([]);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const current = queue[0];
 
   useEffect(() => {
@@ -49,7 +52,7 @@ export function ConfirmHost() {
 
   useEffect(() => {
     if (!current) return;
-    confirmRef.current?.focus();
+    (current.focusCancel ? cancelRef : confirmRef).current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -106,6 +109,7 @@ export function ConfirmHost() {
           }}
         >
           <button
+            ref={cancelRef}
             type="button"
             onClick={() => settle(false)}
             className="rounded-lg border border-nex-border px-4 py-2 text-sm font-medium text-nex-text transition hover:bg-nex-sidebar"

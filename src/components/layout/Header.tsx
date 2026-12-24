@@ -15,6 +15,7 @@ import {
   Radio,
   RefreshCw,
   Rows2,
+  Search,
   Square,
   Sun,
   X,
@@ -55,6 +56,7 @@ interface HeaderProps {
   onNewTab: () => void;
   onLayoutChange: (layout: PaneLayout) => void;
   onToggleTheme: () => void;
+  onOpenPalette: () => void;
   onToggleFullscreen: () => void;
   /** Session being dragged, if any (for drop indicators). */
   drag: SessionDragState | null;
@@ -85,6 +87,7 @@ export function Header({
   onNewTab,
   onLayoutChange,
   onToggleTheme,
+  onOpenPalette,
   onToggleFullscreen,
   drag,
   onTabPointerDown,
@@ -106,7 +109,7 @@ export function Header({
         {
           label: "Reconnect",
           icon: RefreshCw,
-          disabled: !(menuTab.status === "error" || menuTab.status === "disconnected"),
+          disabled: !(menuTab.status === "error" || menuTab.status === "disconnected" || menuTab.unresponsive),
           onSelect: () => onReconnectTab(menuTab.sessionId),
         },
         "separator",
@@ -177,13 +180,13 @@ export function Header({
                 onClick={() => onSelectTab(tab.sessionId)}
                 // Shakes once when the session fails.
                 className={`flex max-w-[180px] items-center gap-2 ${failed ? "animate-shake" : ""}`}
-                title={`${tab.username}@${tab.host}`}
+                title={`${tab.username}@${tab.host}${tab.unresponsive ? " · not responding" : ""}`}
               >
                 <span
                   // Keyed by status so the dot remounts on change: a ring ripples out when it connects.
-                  key={tab.status}
+                  key={tab.unresponsive ? "unresponsive" : tab.status}
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    tab.status === "connected"
+                    tab.status === "connected" && !tab.unresponsive
                       ? "connect-ping bg-nex-success"
                       : failed
                         ? "bg-nex-error"
@@ -295,6 +298,15 @@ export function Header({
             <span className="mx-1 h-4 w-px bg-nex-border" />
           </>
         )}
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          aria-label="Command palette"
+          title="Search servers, commands and actions (Ctrl+K, or Ctrl+Shift+K in a terminal)"
+          className={iconBtn}
+        >
+          <Search className="h-4 w-4" />
+        </button>
         <button
           type="button"
           onClick={onToggleTheme}

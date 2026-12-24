@@ -5,10 +5,12 @@ import type {
   ConnectionProfile,
   QuickConnectPayload,
   DashboardStats,
+  ImportHost,
   KnownHostRecord,
   LocalDirectoryListing,
   LocalFileEntry,
   ServerGroup,
+  ServerInfo,
   ServerStats,
   SessionHistoryRecord,
   SnippetItem,
@@ -58,12 +60,23 @@ export const api = {
   listSshKeys: () => safeInvoke<SshKeyRecord[]>("list_ssh_keys"),
   saveSshKey: (payload: UpsertSshKeyPayload) =>
     safeInvoke<SshKeyRecord>("save_ssh_key", { payload }),
+  generateSshKey: (name: string, algorithm: string, passphrase: string, description: string) =>
+    safeInvoke<SshKeyRecord>("generate_ssh_key", { name, algorithm, passphrase, description }),
+  /** Resolves to false if the server already had the key. */
+  installSshKey: (keyId: string, connectionId: string, useForLogin: boolean) =>
+    safeInvoke<boolean>("install_ssh_key", { keyId, connectionId, useForLogin }),
   deleteSshKey: (id: string) => safeInvoke<void>("delete_ssh_key", { id }),
 
   listTunnels: () => safeInvoke<TunnelProfile[]>("list_tunnels"),
   saveTunnel: (payload: UpsertTunnelPayload) =>
     safeInvoke<TunnelProfile>("save_tunnel", { payload }),
   deleteTunnel: (id: string) => safeInvoke<void>("delete_tunnel", { id }),
+  startTunnel: (id: string) => safeInvoke<void>("start_tunnel", { id }),
+  stopTunnel: (id: string) => safeInvoke<void>("stop_tunnel", { id }),
+
+  loadLearnedCommands: () => safeInvoke<string | null>("load_learned_commands"),
+  saveLearnedCommands: (data: string) => safeInvoke<void>("save_learned_commands", { data }),
+  clearLearnedCommands: () => safeInvoke<void>("clear_learned_commands"),
 
   listCommands: () => safeInvoke<CommandItem[]>("list_commands"),
   saveCommand: (payload: UpsertCommandPayload) =>
@@ -115,10 +128,10 @@ export const api = {
   unlockVault: (masterPassword: string) =>
     safeInvoke<VaultStatus>("unlock_vault", { masterPassword }),
   lockVault: () => safeInvoke<VaultStatus>("lock_vault_cmd"),
-  exportEncryptedBackup: (filePath: string, backupPassword: string) =>
-    safeInvoke<number>("export_encrypted_backup", { filePath, backupPassword }),
+  exportEncryptedBackup: (filePath: string, backupPassword: string, clientState: unknown) =>
+    safeInvoke<number>("export_encrypted_backup", { filePath, backupPassword, clientState }),
   importEncryptedBackup: (filePath: string, backupPassword: string) =>
-    safeInvoke<number>("import_encrypted_backup", { filePath, backupPassword }),
+    safeInvoke<{ count: number; clientState: unknown }>("import_encrypted_backup", { filePath, backupPassword }),
 
   testSshConnection: (id: string) =>
     safeInvoke<{ reachable: boolean; latencyMs: number; message: string }>("test_ssh_connection", {
@@ -135,6 +148,9 @@ export const api = {
   closeSshSession: (sessionId: string) =>
     safeInvoke<void>("close_ssh_session", { sessionId }),
   getServerStats: (sessionId: string) => safeInvoke<ServerStats>("get_server_stats", { sessionId }),
+  detectServer: (sessionId: string) => safeInvoke<ServerInfo>("detect_server", { sessionId }),
+  readSshConfig: () => safeInvoke<ImportHost[]>("read_ssh_config"),
+  showNotification: (title: string, body: string) => safeInvoke<void>("show_notification", { title, body }),
   resolveHostKeyPrompt: (requestId: string, trust: boolean) =>
     safeInvoke<void>("resolve_host_key_prompt", { requestId, trust }),
 };

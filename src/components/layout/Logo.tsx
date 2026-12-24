@@ -41,13 +41,13 @@ export function Logo({
           strokeWidth="28"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="stroke-nex-primary"
+          className="hatch-chevron stroke-nex-primary"
         />
         <path
           d="M262 320h56"
           strokeWidth="28"
           strokeLinecap="round"
-          className={`stroke-nex-accent ${motion === "connecting" ? "hatch-cursor-blink" : ""}`}
+          className={`hatch-cursor stroke-nex-accent ${motion === "connecting" ? "hatch-cursor-blink" : ""}`}
         />
       </g>
     </svg>

@@ -85,6 +85,8 @@ describe("MonitorPanel", () => {
     expect(await screen.findByText("web-1")).toBeTruthy();
     expect(screen.getByText("Ubuntu 24.04")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "All servers" })).toBeNull();
+    // CPU and memory share one chart.
+    expect(screen.getByRole("img", { name: /^CPU and Memory over the last two minutes/ })).toBeTruthy();
   });
 
   it("keeps a server's history when it leaves the monitor and comes back", async () => {

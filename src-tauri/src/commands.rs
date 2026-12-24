@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -25,16 +25,25 @@ use crate::local_fs::{
 use crate::monitor::{self, ServerStats};
 use crate::secrets::{
     decrypt_backup_bundle, delete_keyring_secret, encrypt_backup_bundle, get_keyring_secret,
-    store_keyring_secret, write_private_file, VaultState, VaultStatus,
+    new_key, seal, store_keyring_secret, unseal, write_private_file, VaultState, VaultStatus,
 };
+use crate::server_info::{self, ServerInfo};
 use crate::sftp::{self, Progress, RemoteDirectoryListing, SftpConnection, SftpManager};
-use crate::ssh_engine::{expand_tilde, spawn_ssh_session, AuthCredentials, SessionManager};
+use crate::ssh_engine::{
+    connect_and_authenticate, expand_tilde, spawn_ssh_session, AuthCredentials, ConnectAuth,
+    SessionManager,
+};
+use crate::ssh_import::{self, ImportHost};
+use crate::ssh_keys;
+use crate::tunnels::{TunnelContext, TunnelManager};
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
     pub vault: Arc<Mutex<VaultState>>,
     pub ssh: Arc<SessionManager>,
     pub sftp: Arc<SftpManager>,
+    pub tunnels: Arc<TunnelManager>,
+    pub data_dir: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -181,7 +190,16 @@ pub fn get_connection_secret(state: State<'_, AppState>, id: String) -> AppResul
 }
 
 #[tauri::command]
-pub fn delete_connection(state: State<'_, AppState>, id: String) -> AppResult<()> {
+pub async fn delete_connection(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    // Its tunnels are deleted along with it.
+    let tunnels = lock_db(&state)?.list_tunnels()?;
+    for tunnel in tunnels.iter().filter(|t| t.connection_id == id) {
+        state.tunnels.stop(&app, &tunnel.id).await;
+    }
     let secret_ref = {
         let db = lock_db(&state)?;
         db.delete_connection(&id)?
@@ -314,24 +332,205 @@ pub async fn list_tunnels(state: State<'_, AppState>) -> AppResult<Vec<TunnelPro
         db.list_tunnels()?
     };
     for item in &mut list {
-        item.is_active = state.ssh.is_tunnel_active(&item.id).await;
+        show_status(&state, item);
     }
     Ok(list)
 }
 
+fn show_status(state: &State<'_, AppState>, tunnel: &mut TunnelProfile) {
+    let now = state.tunnels.status(&tunnel.id);
+    tunnel.is_active = state.tunnels.is_active(&tunnel.id);
+    tunnel.status = now.status;
+    tunnel.message = now.message;
+}
+
+/// Save a tunnel. One that is running restarts with its new settings.
 #[tauri::command]
-pub fn save_tunnel(
+pub async fn save_tunnel(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     payload: UpsertTunnelPayload,
 ) -> AppResult<TunnelProfile> {
-    let db = lock_db(&state)?;
-    db.save_tunnel(&payload)
+    let mut tunnel = lock_db(&state)?.save_tunnel(&payload)?;
+    if state.tunnels.is_active(&tunnel.id) {
+        state.tunnels.stop(&app, &tunnel.id).await;
+        // If that fails, the status says why; the tunnel itself is saved.
+        let _ = start_tunnel(app, state.clone(), tunnel.id.clone()).await;
+    }
+    show_status(&state, &mut tunnel);
+    Ok(tunnel)
 }
 
 #[tauri::command]
-pub fn delete_tunnel(state: State<'_, AppState>, id: String) -> AppResult<()> {
+pub async fn delete_tunnel(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    state.tunnels.stop(&app, &id).await;
     let db = lock_db(&state)?;
     db.delete_tunnel(&id)
+}
+
+/// Start forwarding. Does nothing if the tunnel is already running.
+#[tauri::command]
+pub async fn start_tunnel(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    let tunnel = lock_db(&state)?
+        .list_tunnels()?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| AppError::NotFound(format!("Tunnel {id} not found")))?;
+    let ctx = TunnelContext {
+        app: app.clone(),
+        db: Arc::clone(&state.db),
+        ssh: Arc::clone(&state.ssh),
+    };
+    let connection_id = tunnel.connection_id.clone();
+    let resolve = Arc::new(move || {
+        let state = app.state::<AppState>();
+        let profile = lock_db(&state)?.get_connection(&connection_id)?;
+        let auth = resolve_connect_auth(&state, &profile)?;
+        Ok((profile, auth))
+    });
+    state.tunnels.start(ctx, tunnel, resolve).await
+}
+
+#[tauri::command]
+pub async fn stop_tunnel(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    state.tunnels.stop(&app, &id).await;
+    Ok(())
+}
+
+/// Create a key pair and keep it with the managed keys.
+#[tauri::command]
+pub async fn generate_ssh_key(
+    state: State<'_, AppState>,
+    name: String,
+    algorithm: String,
+    passphrase: Option<String>,
+    description: String,
+) -> AppResult<SshKeyRecord> {
+    if name.trim().is_empty() {
+        return Err(AppError::Validation("SSH key name cannot be empty".into()));
+    }
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    let key = {
+        let (name, algorithm, passphrase) = (name.clone(), algorithm.clone(), passphrase.clone());
+        tokio::task::spawn_blocking(move || {
+            ssh_keys::generate(&algorithm, &name, passphrase.as_deref())
+        })
+        .await
+        .map_err(|e| AppError::Crypto(e.to_string()))??
+    };
+    save_ssh_key(
+        state,
+        UpsertSshKeyPayload {
+            id: None,
+            name,
+            algorithm,
+            fingerprint: key.fingerprint,
+            public_key: key.public_key,
+            private_key_pem: Some(key.private_pem),
+            has_passphrase: passphrase.is_some(),
+            passphrase,
+            description,
+        },
+    )
+}
+
+/// Add a managed key to a server's `authorized_keys`, logging in the way the session does now.
+/// With `use_for_login`, the session switches to the key once a login with it has worked.
+/// Returns false if the server already had the key.
+#[tauri::command]
+pub async fn install_ssh_key(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    key_id: String,
+    connection_id: String,
+    use_for_login: bool,
+) -> AppResult<bool> {
+    let (key, profile) = {
+        let db = lock_db(&state)?;
+        (
+            db.get_ssh_key_with_ref(&key_id)?.record,
+            db.get_connection(&connection_id)?,
+        )
+    };
+    let auth = resolve_connect_auth(&state, &profile)?;
+    let handle = connect_and_authenticate(&app, &state.db, &state.ssh, &profile, auth).await?;
+    let added = ssh_keys::install(&handle, &key.public_key).await?;
+    if use_for_login {
+        let with_key = ConnectionProfile {
+            auth_method: "private_key".into(),
+            ssh_key_id: Some(key_id.clone()),
+            identity_file: None,
+            ..profile
+        };
+        let auth = resolve_connect_auth(&state, &with_key)?;
+        connect_and_authenticate(&app, &state.db, &state.ssh, &with_key, auth)
+            .await
+            .map_err(|e| {
+                AppError::Ssh(format!(
+                    "The key was added, but logging in with it didn't work, so the session is unchanged. {e}"
+                ))
+            })?;
+        lock_db(&state)?.use_ssh_key(&connection_id, &key_id)?;
+    }
+    Ok(added)
+}
+
+const LEARNED_KEY_REF: &str = "learned-commands-key";
+const MAX_LEARNED_BYTES: usize = 16 * 1024 * 1024;
+
+fn learned_path(state: &State<'_, AppState>) -> PathBuf {
+    state.data_dir.join("learned-commands.enc")
+}
+
+/// Commands kept for suggestions, or None if there are none yet. They are encrypted with a key
+/// from the system keyring (or the vault); without that key this fails, and nothing is lost.
+#[tauri::command]
+pub async fn load_learned_commands(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    let path = learned_path(&state);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let key = get_secret_with_fallback(&state, LEARNED_KEY_REF)?.ok_or_else(|| {
+        AppError::SecretStorage("The key for learned commands is not available.".into())
+    })?;
+    let plaintext = unseal(&fs::read(path)?, &key)?;
+    Ok(Some(String::from_utf8_lossy(&plaintext).into_owned()))
+}
+
+#[tauri::command]
+pub async fn save_learned_commands(state: State<'_, AppState>, data: String) -> AppResult<()> {
+    if data.len() > MAX_LEARNED_BYTES {
+        return Err(AppError::Validation("Too many learned commands".into()));
+    }
+    let key = match get_secret_with_fallback(&state, LEARNED_KEY_REF)? {
+        Some(key) => key,
+        None => {
+            let key = new_key();
+            store_secret_with_fallback(&state, LEARNED_KEY_REF, &key)?;
+            key
+        }
+    };
+    write_private_file(&learned_path(&state), &seal(data.as_bytes(), &key)?)
+}
+
+#[tauri::command]
+pub async fn clear_learned_commands(state: State<'_, AppState>) -> AppResult<()> {
+    match fs::remove_file(learned_path(&state)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -481,6 +680,7 @@ pub fn export_encrypted_backup(
     state: State<'_, AppState>,
     file_path: String,
     backup_password: String,
+    client_state: Option<serde_json::Value>,
 ) -> AppResult<usize> {
     if file_path.trim().is_empty() {
         return Err(AppError::Validation("Backup file path is required".into()));
@@ -509,9 +709,16 @@ pub fn export_encrypted_backup(
     }
 
     let count = data.connections.len();
-    let encrypted = encrypt_backup_bundle(data, secrets, &backup_password)?;
+    let encrypted = encrypt_backup_bundle(data, secrets, client_state, &backup_password)?;
     write_private_file(Path::new(&file_path), &encrypted)?;
     Ok(count)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredBackup {
+    pub count: usize,
+    pub client_state: Option<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -519,7 +726,7 @@ pub fn import_encrypted_backup(
     state: State<'_, AppState>,
     file_path: String,
     backup_password: String,
-) -> AppResult<usize> {
+) -> AppResult<RestoredBackup> {
     if file_path.trim().is_empty() {
         return Err(AppError::Validation("Backup file path is required".into()));
     }
@@ -536,7 +743,10 @@ pub fn import_encrypted_backup(
         let _ = store_secret_with_fallback(&state, &secret_ref, &secret_val);
     }
 
-    Ok(count)
+    Ok(RestoredBackup {
+        count,
+        client_state: bundle.client_state,
+    })
 }
 
 #[tauri::command]
@@ -545,9 +755,22 @@ pub async fn test_ssh_connection(
     id: String,
 ) -> AppResult<ReachabilityResult> {
     let (host, port, timeout_secs) = {
-        let db = lock_db(&state)?;
-        let conn = db.get_connection(&id)?;
-        (conn.host, conn.port, conn.connect_timeout_secs)
+        let conn = lock_db(&state)?.get_connection(&id)?;
+        let timeout_secs = conn.connect_timeout_secs;
+        // Behind a jump host only the first hop can be reached from here.
+        let first = resolve_jump_profiles(&state, &conn)?
+            .into_iter()
+            .next()
+            .unwrap_or(conn);
+        if ssh_import::proxy_command(&first)?.is_some() {
+            return Ok(ReachabilityResult {
+                reachable: true,
+                latency_ms: 0,
+                message: "Connects through a ProxyCommand, which is only tested by connecting"
+                    .into(),
+            });
+        }
+        (first.host, first.port, timeout_secs)
     };
 
     let addr = format!("{host}:{port}");
@@ -662,20 +885,21 @@ fn resolve_connection_credentials(
                             key_with_ref.record.name
                         ))
                     })?;
-                let passphrase = match conn_passphrase {
-                    Some(p) => Some(p),
-                    None => get_secret_with_fallback(
-                        state,
-                        &format!("{}:passphrase", key_with_ref.private_key_ref),
-                    )?,
-                };
-                let key =
-                    russh::keys::decode_secret_key(&pem, passphrase.as_deref()).map_err(|e| {
-                        AppError::Ssh(format!(
-                            "Failed to decode SSH key '{}': {e}",
-                            key_with_ref.record.name
-                        ))
-                    })?;
+                let own_passphrase = get_secret_with_fallback(
+                    state,
+                    &format!("{}:passphrase", key_with_ref.private_key_ref),
+                )?;
+                // The session's secret can also be a password from before it used this key.
+                let mut decoded = russh::keys::decode_secret_key(&pem, conn_passphrase.as_deref());
+                if decoded.is_err() && own_passphrase.is_some() {
+                    decoded = russh::keys::decode_secret_key(&pem, own_passphrase.as_deref());
+                }
+                let key = decoded.map_err(|e| {
+                    AppError::Ssh(format!(
+                        "Failed to decode SSH key '{}': {e}",
+                        key_with_ref.record.name
+                    ))
+                })?;
                 return Ok(AuthCredentials::PrivateKey(Arc::new(key)));
             }
 
@@ -688,6 +912,32 @@ fn resolve_connection_credentials(
     }
 }
 
+/// The jump hosts of a profile (`ProxyJump=a,b` in its SSH options), first hop first.
+/// Each one is a saved session's name, or `[user@]host[:port]` using the agent or default keys.
+fn resolve_jump_profiles(
+    state: &State<'_, AppState>,
+    profile: &ConnectionProfile,
+) -> AppResult<Vec<ConnectionProfile>> {
+    let saved = lock_db(state)?.list_connections()?;
+    ssh_import::jump_chain(profile, &saved)
+}
+
+/// Credentials for a profile and for every jump host on the way to it.
+fn resolve_connect_auth(
+    state: &State<'_, AppState>,
+    profile: &ConnectionProfile,
+) -> AppResult<ConnectAuth> {
+    let mut jumps = Vec::new();
+    for hop in resolve_jump_profiles(state, profile)? {
+        let credentials = resolve_connection_credentials(state, &hop)?;
+        jumps.push((hop, credentials));
+    }
+    Ok(ConnectAuth {
+        target: resolve_connection_credentials(state, profile)?,
+        jumps,
+    })
+}
+
 #[tauri::command]
 pub async fn open_ssh_session(
     app: tauri::AppHandle,
@@ -698,7 +948,7 @@ pub async fn open_ssh_session(
         let db = lock_db(&state)?;
         db.get_connection(&connection_id)?
     };
-    let credentials = resolve_connection_credentials(&state, &profile)?;
+    let credentials = resolve_connect_auth(&state, &profile)?;
     let session_id = spawn_ssh_session(
         app,
         Arc::clone(&state.db),
@@ -785,7 +1035,7 @@ pub async fn open_quick_session(
         Arc::clone(&state.db),
         Arc::clone(&state.ssh),
         profile,
-        credentials,
+        ConnectAuth::direct(credentials),
     )
     .await?;
     Ok(OpenSessionResponse { session_id })
@@ -826,11 +1076,48 @@ pub async fn close_ssh_session(state: State<'_, AppState>, session_id: String) -
 /// Sample live resource usage of the server behind a connected terminal session.
 #[tauri::command]
 pub async fn get_server_stats(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: String,
 ) -> AppResult<ServerStats> {
     let handle = state.ssh.session_handle(&session_id).await?;
-    monitor::sample(&handle).await
+    let result = monitor::sample(&handle).await;
+    if result.is_err() {
+        state.ssh.check_link(&app, &session_id, handle);
+    }
+    result
+}
+
+/// Find out which OS and well-known services a connected server runs.
+#[tauri::command]
+pub async fn detect_server(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<ServerInfo> {
+    let handle = state.ssh.session_handle(&session_id).await?;
+    server_info::detect(&handle).await
+}
+
+/// Servers listed in the user's `~/.ssh/config`, ready to import.
+#[tauri::command]
+pub async fn read_ssh_config() -> AppResult<Vec<ImportHost>> {
+    ssh_import::read_user_config()
+}
+
+/// Show a desktop notification.
+#[tauri::command]
+pub async fn show_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> AppResult<()> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| AppError::Notification(e.to_string()))
 }
 
 #[tauri::command]
@@ -876,7 +1163,7 @@ async fn sftp_connection(
     state
         .sftp
         .get_or_connect(app, &state.db, &state.ssh, &profile, || {
-            resolve_connection_credentials(state, &profile)
+            resolve_connect_auth(state, &profile)
         })
         .await
 }

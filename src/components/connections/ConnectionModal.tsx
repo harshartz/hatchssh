@@ -65,7 +65,8 @@ export function ConnectionModal({
       .filter(Boolean),
     isFavorite,
     connectTimeoutSecs: Number(connectTimeoutSecs) || 15,
-    keepAliveIntervalSecs: Number(keepAliveIntervalSecs) || 30,
+    // 0 is a choice of its own: it turns the keep-alive off.
+    keepAliveIntervalSecs: Math.max(0, Number(keepAliveIntervalSecs) || 0),
     sshOptions: sshOptions.trim(),
     notes: notes.trim(),
   });
@@ -347,7 +348,7 @@ export function ConnectionModal({
                   type="text"
                   value={sshOptions}
                   onChange={(e) => setSshOptions(e.target.value)}
-                  placeholder="ServerAliveCountMax=3"
+                  placeholder="ProxyJump=bastion or ProxyCommand=…"
                   className="w-full rounded-lg border border-nex-border bg-nex-card px-3 py-1.5 font-mono text-xs text-nex-text"
                 />
               </div>
