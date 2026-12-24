@@ -33,6 +33,11 @@ base64 = "0.22"
 russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
 russh-sftp = "4.0.0"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-notification = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Same version Tauri links; used for the clipboard (see clipboard.rs).
+gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_System_Console"] }

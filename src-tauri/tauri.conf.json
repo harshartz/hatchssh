@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Hatch \u2014 One Gateway. All Your Servers.",
+        "title": "Hatch",
         "width": 1360,
         "height": 860,
         "minWidth": 960,

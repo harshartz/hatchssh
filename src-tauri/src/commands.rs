@@ -27,8 +27,12 @@ use crate::secrets::{
     decrypt_backup_bundle, delete_keyring_secret, encrypt_backup_bundle, get_keyring_secret,
     store_keyring_secret, write_private_file, VaultState, VaultStatus,
 };
+use crate::server_info::{self, ServerInfo};
 use crate::sftp::{self, Progress, RemoteDirectoryListing, SftpConnection, SftpManager};
-use crate::ssh_engine::{expand_tilde, spawn_ssh_session, AuthCredentials, SessionManager};
+use crate::ssh_engine::{
+    expand_tilde, spawn_ssh_session, AuthCredentials, ConnectAuth, SessionManager,
+};
+use crate::ssh_import::{self, ImportHost};
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
@@ -545,9 +549,13 @@ pub async fn test_ssh_connection(
     id: String,
 ) -> AppResult<ReachabilityResult> {
     let (host, port, timeout_secs) = {
-        let db = lock_db(&state)?;
-        let conn = db.get_connection(&id)?;
-        (conn.host, conn.port, conn.connect_timeout_secs)
+        let conn = lock_db(&state)?.get_connection(&id)?;
+        let timeout_secs = conn.connect_timeout_secs;
+        // Behind a jump host only the first hop can be reached from here.
+        match resolve_jump_profiles(&state, &conn)?.into_iter().next() {
+            Some(hop) => (hop.host, hop.port, timeout_secs),
+            None => (conn.host, conn.port, timeout_secs),
+        }
     };
 
     let addr = format!("{host}:{port}");
@@ -688,6 +696,32 @@ fn resolve_connection_credentials(
     }
 }
 
+/// The jump hosts of a profile (`ProxyJump=a,b` in its SSH options), first hop first.
+/// Each one is a saved session's name, or `[user@]host[:port]` using the agent or default keys.
+fn resolve_jump_profiles(
+    state: &State<'_, AppState>,
+    profile: &ConnectionProfile,
+) -> AppResult<Vec<ConnectionProfile>> {
+    let saved = lock_db(state)?.list_connections()?;
+    ssh_import::jump_chain(profile, &saved)
+}
+
+/// Credentials for a profile and for every jump host on the way to it.
+fn resolve_connect_auth(
+    state: &State<'_, AppState>,
+    profile: &ConnectionProfile,
+) -> AppResult<ConnectAuth> {
+    let mut jumps = Vec::new();
+    for hop in resolve_jump_profiles(state, profile)? {
+        let credentials = resolve_connection_credentials(state, &hop)?;
+        jumps.push((hop, credentials));
+    }
+    Ok(ConnectAuth {
+        target: resolve_connection_credentials(state, profile)?,
+        jumps,
+    })
+}
+
 #[tauri::command]
 pub async fn open_ssh_session(
     app: tauri::AppHandle,
@@ -698,7 +732,7 @@ pub async fn open_ssh_session(
         let db = lock_db(&state)?;
         db.get_connection(&connection_id)?
     };
-    let credentials = resolve_connection_credentials(&state, &profile)?;
+    let credentials = resolve_connect_auth(&state, &profile)?;
     let session_id = spawn_ssh_session(
         app,
         Arc::clone(&state.db),
@@ -785,7 +819,7 @@ pub async fn open_quick_session(
         Arc::clone(&state.db),
         Arc::clone(&state.ssh),
         profile,
-        credentials,
+        ConnectAuth::direct(credentials),
     )
     .await?;
     Ok(OpenSessionResponse { session_id })
@@ -833,6 +867,38 @@ pub async fn get_server_stats(
     monitor::sample(&handle).await
 }
 
+/// Find out which OS and well-known services a connected server runs.
+#[tauri::command]
+pub async fn detect_server(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> AppResult<ServerInfo> {
+    let handle = state.ssh.session_handle(&session_id).await?;
+    server_info::detect(&handle).await
+}
+
+/// Servers listed in the user's `~/.ssh/config`, ready to import.
+#[tauri::command]
+pub async fn read_ssh_config() -> AppResult<Vec<ImportHost>> {
+    ssh_import::read_user_config()
+}
+
+/// Show a desktop notification.
+#[tauri::command]
+pub async fn show_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> AppResult<()> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| AppError::Notification(e.to_string()))
+}
+
 #[tauri::command]
 pub async fn resolve_host_key_prompt(
     state: State<'_, AppState>,
@@ -876,7 +942,7 @@ async fn sftp_connection(
     state
         .sftp
         .get_or_connect(app, &state.db, &state.ssh, &profile, || {
-            resolve_connection_credentials(state, &profile)
+            resolve_connect_auth(state, &profile)
         })
         .await
 }

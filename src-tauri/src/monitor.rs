@@ -79,9 +79,7 @@ pub struct ServerStats {
 
 /// Take one sample over a new exec channel on `handle`.
 pub(crate) async fn sample(handle: &client::Handle<NexsshClientHandler>) -> AppResult<ServerStats> {
-    let output = timeout(SAMPLE_TIMEOUT, run(handle)).await.map_err(|_| {
-        AppError::Ssh("Server did not answer the monitoring probe in time.".into())
-    })??;
+    let output = run_script(handle, SCRIPT).await?;
     let mut stats = parse(&output)?;
     stats.sampled_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -90,13 +88,23 @@ pub(crate) async fn sample(handle: &client::Handle<NexsshClientHandler>) -> AppR
     Ok(stats)
 }
 
-async fn run(handle: &client::Handle<NexsshClientHandler>) -> AppResult<String> {
+/// Run a POSIX shell script (without single quotes) on its own channel and return its output.
+pub(crate) async fn run_script(
+    handle: &client::Handle<NexsshClientHandler>,
+    script: &str,
+) -> AppResult<String> {
+    timeout(SAMPLE_TIMEOUT, run(handle, script))
+        .await
+        .map_err(|_| AppError::Ssh("Server did not answer the monitoring probe in time.".into()))?
+}
+
+async fn run(handle: &client::Handle<NexsshClientHandler>, script: &str) -> AppResult<String> {
     let mut channel = handle
         .channel_open_session()
         .await
         .map_err(|e| AppError::Ssh(format!("Could not open monitoring channel: {e}")))?;
     channel
-        .exec(true, format!("sh -c '{SCRIPT}'"))
+        .exec(true, format!("sh -c '{script}'"))
         .await
         .map_err(|e| AppError::Ssh(format!("Server refused the monitoring command: {e}")))?;
 
@@ -118,7 +126,7 @@ async fn run(handle: &client::Handle<NexsshClientHandler>) -> AppResult<String> 
 }
 
 /// Lines of the section that follows `@@name`.
-fn section<'a>(output: &'a str, name: &str) -> Vec<&'a str> {
+pub(crate) fn section<'a>(output: &'a str, name: &str) -> Vec<&'a str> {
     let marker = format!("@@{name}");
     output
         .lines()

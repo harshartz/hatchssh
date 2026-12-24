@@ -26,6 +26,12 @@ pub enum AppError {
     #[error("SSH operation error: {0}")]
     Ssh(String),
 
+    #[error("Clipboard error: {0}")]
+    Clipboard(String),
+
+    #[error("Notification error: {0}")]
+    Notification(String),
+
     #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
 }

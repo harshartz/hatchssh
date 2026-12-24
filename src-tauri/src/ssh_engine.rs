@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -12,7 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
-use tokio::time::timeout;
+use tokio::time::{timeout, Instant};
 use uuid::Uuid;
 
 use crate::db::{ConnectionProfile, Database};
@@ -21,6 +23,10 @@ use crate::ssh_config::{evaluate_host_key, HostKeyStatus};
 
 const MAX_PENDING_OUTPUT_BYTES: usize = 256 * 1024;
 const HOST_KEY_PROMPT_TIMEOUT_SECS: u64 = 120;
+/// How often a connected session checks that the server still answers.
+const LINK_CHECK_EVERY: Duration = Duration::from_secs(5);
+/// Silence after a check before the session is shown as not responding.
+const LINK_SILENCE_LIMIT: Duration = Duration::from_secs(8);
 
 /// Payload emitted to the frontend over `ssh://host-key-verify`.
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +65,22 @@ pub enum AuthCredentials {
     Password(String),
     PrivateKey(Arc<PrivateKey>),
     Agent,
+}
+
+/// Everything needed to log in to a server, including the jump hosts on the way to it.
+pub struct ConnectAuth {
+    pub target: AuthCredentials,
+    /// Hops to go through, first one first. Empty for a direct connection.
+    pub jumps: Vec<(ConnectionProfile, AuthCredentials)>,
+}
+
+impl ConnectAuth {
+    pub fn direct(target: AuthCredentials) -> Self {
+        Self {
+            target,
+            jumps: Vec::new(),
+        }
+    }
 }
 
 enum SessionCommand {
@@ -409,6 +431,8 @@ pub(crate) struct NexsshClientHandler {
     db: Arc<StdMutex<Database>>,
     ssh: Arc<SessionManager>,
     app: AppHandle,
+    /// The jump-host connection this one is tunnelled through, kept open for as long as it is needed.
+    _via: Option<Arc<client::Handle<NexsshClientHandler>>>,
 }
 
 impl client::Handler for NexsshClientHandler {
@@ -484,7 +508,7 @@ pub async fn spawn_ssh_session(
     db: Arc<StdMutex<Database>>,
     ssh: Arc<SessionManager>,
     profile: ConnectionProfile,
-    credentials: AuthCredentials,
+    credentials: ConnectAuth,
 ) -> AppResult<String> {
     let session_id = Uuid::new_v4().to_string();
     {
@@ -546,39 +570,39 @@ pub async fn spawn_ssh_session(
     Ok(session_id)
 }
 
-/// Open a TCP connection, run the SSH handshake (including interactive host-key
-/// verification) and authenticate. Shared by terminal sessions and SFTP.
+/// Connect to `profile` (through its jump hosts, if any), run the SSH handshake (including
+/// interactive host-key verification) and authenticate. Shared by terminal sessions and SFTP.
 pub(crate) async fn connect_and_authenticate(
     app: &AppHandle,
     db: &Arc<StdMutex<Database>>,
     ssh: &Arc<SessionManager>,
     profile: &ConnectionProfile,
+    credentials: ConnectAuth,
+) -> AppResult<client::Handle<NexsshClientHandler>> {
+    let mut via = None;
+    for (hop, hop_credentials) in credentials.jumps {
+        let handle = connect_hop(app, db, ssh, &hop, hop_credentials, via)
+            .await
+            .map_err(|e| match e {
+                AppError::Ssh(msg) => AppError::Ssh(format!("Jump host '{}': {msg}", hop.name)),
+                other => other,
+            })?;
+        via = Some(Arc::new(handle));
+    }
+    connect_hop(app, db, ssh, profile, credentials.target, via).await
+}
+
+/// One step of the way: directly over TCP, or through the already connected `via` server.
+async fn connect_hop(
+    app: &AppHandle,
+    db: &Arc<StdMutex<Database>>,
+    ssh: &Arc<SessionManager>,
+    profile: &ConnectionProfile,
     credentials: AuthCredentials,
+    via: Option<Arc<client::Handle<NexsshClientHandler>>>,
 ) -> AppResult<client::Handle<NexsshClientHandler>> {
     let addr = format!("{}:{}", profile.host, profile.port);
     let connect_timeout = Duration::from_secs(u64::from(profile.connect_timeout_secs.max(3)));
-
-    let stream = match timeout(connect_timeout, TcpStream::connect(&addr)).await {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(e)) => {
-            if let Ok(db_guard) = db.lock() {
-                let _ = db_guard.update_connection_status(&profile.id, "offline");
-            }
-            return Err(AppError::Ssh(format!(
-                "TCP connection to {addr} failed: {e}"
-            )));
-        }
-        Err(_) => {
-            if let Ok(db_guard) = db.lock() {
-                let _ = db_guard.update_connection_status(&profile.id, "offline");
-            }
-            return Err(AppError::Ssh(format!(
-                "Connection to {addr} timed out after {}s",
-                profile.connect_timeout_secs
-            )));
-        }
-    };
-    let _ = stream.set_nodelay(true);
 
     let mut config = client::Config {
         nodelay: true,
@@ -590,6 +614,7 @@ pub(crate) async fn connect_and_authenticate(
         )));
         config.keepalive_max = 3;
     }
+    let config = Arc::new(config);
 
     let handler = NexsshClientHandler {
         host: profile.host.clone(),
@@ -597,16 +622,66 @@ pub(crate) async fn connect_and_authenticate(
         db: Arc::clone(db),
         ssh: Arc::clone(ssh),
         app: app.clone(),
+        _via: via.clone(),
     };
 
-    let mut session = client::connect_stream(Arc::new(config), stream, handler)
-        .await
-        .map_err(|e| match e {
-            russh::Error::UnknownKey => {
-                AppError::Ssh("Host key verification rejected or timed out.".into())
+    let mark_offline = || {
+        if let Ok(db_guard) = db.lock() {
+            let _ = db_guard.update_connection_status(&profile.id, "offline");
+        }
+    };
+    let timed_out = || {
+        AppError::Ssh(format!(
+            "Connection to {addr} timed out after {}s",
+            profile.connect_timeout_secs
+        ))
+    };
+
+    let connected = if let Some(via) = via {
+        let open = via.channel_open_direct_tcpip(
+            profile.host.clone(),
+            u32::from(profile.port),
+            "127.0.0.1",
+            0,
+        );
+        let channel = match timeout(connect_timeout, open).await {
+            Ok(Ok(channel)) => channel,
+            Ok(Err(e)) => {
+                mark_offline();
+                return Err(AppError::Ssh(format!(
+                    "The jump host could not reach {addr}: {e}"
+                )));
             }
-            other => AppError::Ssh(format!("SSH handshake failed: {other}")),
-        })?;
+            Err(_) => {
+                mark_offline();
+                return Err(timed_out());
+            }
+        };
+        client::connect_stream(config, channel.into_stream(), handler).await
+    } else {
+        let stream = match timeout(connect_timeout, TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(e)) => {
+                mark_offline();
+                return Err(AppError::Ssh(format!(
+                    "TCP connection to {addr} failed: {e}"
+                )));
+            }
+            Err(_) => {
+                mark_offline();
+                return Err(timed_out());
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        client::connect_stream(config, stream, handler).await
+    };
+
+    let mut session = connected.map_err(|e| match e {
+        russh::Error::UnknownKey => {
+            AppError::Ssh("Host key verification rejected or timed out.".into())
+        }
+        other => AppError::Ssh(format!("SSH handshake failed: {other}")),
+    })?;
 
     if let Ok(db_guard) = db.lock() {
         let _ = db_guard.update_connection_status(&profile.id, "online");
@@ -622,7 +697,7 @@ async fn run_ssh_session(
     ssh: &Arc<SessionManager>,
     session_id: &str,
     profile: &ConnectionProfile,
-    credentials: AuthCredentials,
+    credentials: ConnectAuth,
     mut cmd_rx: mpsc::UnboundedReceiver<SessionCommand>,
 ) -> AppResult<()> {
     let session = Arc::new(connect_and_authenticate(app, db, ssh, profile, credentials).await?);
@@ -657,9 +732,51 @@ async fn run_ssh_session(
         .await;
 
     let mut utf8_pending = Vec::new();
+    // A shell that exits closes its channel first. Anything else means the link itself broke,
+    // which is reported as an error so the app knows to reconnect.
+    let mut lost = false;
+    // A dead link gives no sign of its own, and the keepalive takes minutes to give up on it.
+    // So ask the server regularly and tell the app when it goes quiet. The session is kept: a
+    // short outage mends itself, and dropping it would kill whatever is running.
+    let link_checks = profile.keep_alive_interval_secs > 0;
+    let mut link_tick = tokio::time::interval(Duration::from_secs(1));
+    link_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ping: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = None;
+    let mut last_ping = Instant::now();
+    let mut last_heard = Instant::now();
+    let mut responding = true;
+    let report_link = |responding: bool| {
+        let _ = app.emit(&format!("ssh://link/{session_id}"), responding);
+    };
     loop {
         tokio::select! {
+            () = async { if let Some(p) = ping.as_mut() { p.await } }, if ping.is_some() => {
+                ping = None;
+                last_heard = Instant::now();
+                // A ping also ends when the connection closes, which is not an answer.
+                if !responding && !session.is_closed() {
+                    responding = true;
+                    report_link(true);
+                }
+            }
+            _ = link_tick.tick(), if link_checks => {
+                if ping.is_none() {
+                    if last_ping.elapsed() >= LINK_CHECK_EVERY {
+                        let session = Arc::clone(&session);
+                        ping = Some(Box::pin(async move {
+                            let _ = session.send_ping().await;
+                        }));
+                        last_ping = Instant::now();
+                    }
+                } else if responding && last_ping.max(last_heard).elapsed() >= LINK_SILENCE_LIMIT {
+                    responding = false;
+                    report_link(false);
+                }
+            }
             maybe_msg = channel.wait() => {
+                if maybe_msg.is_some() {
+                    last_heard = Instant::now();
+                }
                 match maybe_msg {
                     Some(ChannelMsg::Data { data }) => {
                         let text = decode_utf8_streaming(&mut utf8_pending, &data);
@@ -673,7 +790,11 @@ async fn run_ssh_session(
                             ssh.emit_or_buffer_output(app, session_id, text).await;
                         }
                     }
-                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {
+                    Some(ChannelMsg::Eof | ChannelMsg::Close) => {
+                        break;
+                    }
+                    None => {
+                        lost = true;
                         break;
                     }
                     _ => {}
@@ -683,6 +804,7 @@ async fn run_ssh_session(
                 match maybe_cmd {
                     Some(SessionCommand::Input(bytes)) => {
                         if channel.data(&bytes[..]).await.is_err() {
+                            lost = true;
                             break;
                         }
                     }
@@ -710,6 +832,9 @@ async fn run_ssh_session(
         .disconnect(Disconnect::ByApplication, "Session closed", "en")
         .await;
 
+    if lost {
+        return Err(AppError::Ssh("Connection to the server was lost.".into()));
+    }
     Ok(())
 }
 

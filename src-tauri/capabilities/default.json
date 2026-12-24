@@ -9,8 +9,6 @@
     "core:window:allow-is-fullscreen",
     "core:window:allow-show",
     "dialog:default",
-    "shell:default",
-    "clipboard-manager:allow-read-text",
-    "clipboard-manager:allow-write-text"
+    "shell:default"
   ]
 }

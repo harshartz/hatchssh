@@ -1,13 +1,16 @@
 pub mod cli;
+pub mod clipboard;
 pub mod commands;
 pub mod db;
 pub mod error;
 pub mod local_fs;
 pub mod monitor;
 pub mod secrets;
+pub mod server_info;
 pub mod sftp;
 pub mod ssh_config;
 pub mod ssh_engine;
+pub mod ssh_import;
 
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -26,6 +29,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -44,6 +48,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            clipboard::copy_text,
+            clipboard::paste_text,
             commands::get_dashboard_stats,
             commands::list_connections,
             commands::save_connection,
@@ -93,6 +99,9 @@ pub fn run() {
             commands::close_ssh_session,
             commands::resolve_host_key_prompt,
             commands::get_server_stats,
+            commands::detect_server,
+            commands::read_ssh_config,
+            commands::show_notification,
             commands::sftp_list_directory,
             commands::sftp_create_directory,
             commands::sftp_rename,
