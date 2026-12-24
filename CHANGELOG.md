@@ -15,13 +15,19 @@ All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 - Servers are recognised (system, Docker, Nginx, databases) and matching commands offered.
 - Workspaces: save open servers with their pane layout and reopen them together.
 - Clickable IP addresses, paths and errors in terminal output.
-- Settings > Smart features, with a switch for each of these.
+- Settings > Smart features, with switches for these.
+- Working port forwarding: start and stop local, remote and SOCKS5 tunnels. They reconnect after a drop and can start with a session.
+- Create SSH keys in the app and add them to a server, optionally switching the session to the key.
+- `ProxyCommand` in a session's SSH options and when importing `~/.ssh/config`.
+- Backups include workspaces, smart settings and learned commands.
 
 ### Changed
 - The server monitor plots CPU and memory history on one graph.
+- Learned commands are stored encrypted, and forgotten after 90 days without use.
 - New sessions take keyboard focus as soon as they open.
 
 ### Fixed
+- A session's keep-alive can be set to 0 (off); it used to go back to 30.
 - A tab no longer stays green when the network drops: within about 15 seconds it turns amber and says "not responding", and goes green again if the connection returns.
 - Text copied from the terminal now pastes into browsers and other Wayland apps on Linux.
 
