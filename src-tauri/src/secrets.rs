@@ -38,6 +38,10 @@ pub struct BackupBundle {
     pub exported_at: String,
     pub data: BackupData,
     pub secrets: HashMap<String, String>,
+    /// What the interface keeps itself: workspaces, smart settings and learned commands.
+    /// Missing in backups made before it was included.
+    #[serde(default)]
+    pub client_state: Option<serde_json::Value>,
 }
 
 /// Status of the local Argon2id + AES-256-GCM fallback/master vault.
@@ -177,6 +181,7 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> AppResult<()> {
 pub fn encrypt_backup_bundle(
     data: BackupData,
     secrets: HashMap<String, String>,
+    client_state: Option<serde_json::Value>,
     backup_password: &str,
 ) -> AppResult<Vec<u8>> {
     let bundle = BackupBundle {
@@ -184,6 +189,7 @@ pub fn encrypt_backup_bundle(
         exported_at: Utc::now().to_rfc3339(),
         data,
         secrets,
+        client_state,
     };
     let json = serde_json::to_vec(&bundle)?;
     let envelope = encrypt_bytes(&json, backup_password)?;
@@ -237,6 +243,42 @@ fn derive_key(password: &str, salt: &[u8]) -> AppResult<[u8; 32]> {
         .hash_password_into(password.as_bytes(), salt, &mut key)
         .map_err(|e| AppError::Crypto(format!("Key derivation failed: {e}")))?;
     Ok(key)
+}
+
+/// A random AES-256 key, as text for the keyring.
+pub fn new_key() -> String {
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    B64.encode(key)
+}
+
+fn key_cipher(key_b64: &str) -> AppResult<Aes256Gcm> {
+    let key = B64
+        .decode(key_b64)
+        .map_err(|_| AppError::Crypto("Invalid key encoding".into()))?;
+    Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| AppError::Crypto(format!("Cipher init failed: {e}")))
+}
+
+/// Encrypt with a key from `new_key`. The nonce comes first in the result.
+pub fn seal(plaintext: &[u8], key_b64: &str) -> AppResult<Vec<u8>> {
+    let mut out = vec![0u8; 12];
+    rand::thread_rng().fill_bytes(&mut out);
+    let ciphertext = key_cipher(key_b64)?
+        .encrypt(Nonce::from_slice(&out), plaintext)
+        .map_err(|_| AppError::Crypto("Encryption failed".into()))?;
+    out.extend(ciphertext);
+    Ok(out)
+}
+
+pub fn unseal(sealed: &[u8], key_b64: &str) -> AppResult<Vec<u8>> {
+    if sealed.len() < 12 {
+        return Err(AppError::Crypto("Encrypted data is incomplete".into()));
+    }
+    let (nonce, ciphertext) = sealed.split_at(12);
+    key_cipher(key_b64)?
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| AppError::Crypto("Decryption failed".into()))
 }
 
 /// Encrypt bytes with Argon2id + AES-256-GCM authenticated encryption.
@@ -345,7 +387,13 @@ mod tests {
         let mut secrets = HashMap::new();
         secrets.insert("ref-1".into(), "s3cr3t-pw".into());
 
-        let bundle_bytes = encrypt_backup_bundle(data, secrets, "backup-pw-456").unwrap();
+        let bundle_bytes = encrypt_backup_bundle(
+            data,
+            secrets,
+            Some(serde_json::json!({"workspaces": []})),
+            "backup-pw-456",
+        )
+        .unwrap();
         assert!(decrypt_backup_bundle(&bundle_bytes, "wrong-pw").is_err());
         let restored = decrypt_backup_bundle(&bundle_bytes, "backup-pw-456").unwrap();
         assert_eq!(
@@ -353,6 +401,18 @@ mod tests {
             Some("s3cr3t-pw")
         );
 
+        assert!(restored.client_state.is_some());
+
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn learned_commands_are_encrypted_with_their_own_key() {
+        let key = new_key();
+        let sealed = seal(b"docker ps", &key).unwrap();
+        assert!(!sealed.windows(6).any(|w| w == b"docker"));
+        assert_eq!(unseal(&sealed, &key).unwrap(), b"docker ps");
+        assert!(unseal(&sealed, &new_key()).is_err());
+        assert!(unseal(b"short", &key).is_err());
     }
 }

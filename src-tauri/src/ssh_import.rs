@@ -25,6 +25,7 @@ pub struct ImportHost {
     pub identity_file: Option<String>,
     /// Comma-separated jump hosts as written in the config.
     pub proxy_jump: Option<String>,
+    pub proxy_command: Option<String>,
     /// Why Hatch can't connect to this one, if so.
     pub unsupported: Option<String>,
 }
@@ -232,8 +233,17 @@ fn resolve_hosts(blocks: &[Block], default_user: &str) -> Vec<ImportHost> {
                 .unwrap_or_else(|| alias.clone())
                 .replace("%h", alias);
             let proxy_jump = get("proxyjump").filter(not_none);
-            let has_command =
-                proxy_jump.is_none() && get("proxycommand").filter(not_none).is_some();
+            // Taken as written: its quotes and spaces are for the shell.
+            let proxy_command = blocks
+                .iter()
+                .filter(|b| block_applies(b, alias))
+                .flat_map(|b| &b.options)
+                .find(|(k, _)| k == "proxycommand")
+                .map(|(_, v)| v.clone())
+                .filter(|v| proxy_jump.is_none() && not_none(v));
+            // `ssh -W` in a ProxyCommand and everything else run as they are; only `%` codes that
+            // would be filled in wrongly are refused.
+            let unknown_code = proxy_command.as_deref().and_then(unsupported_code);
             ImportHost {
                 identity_file: get("identityfile").filter(not_none).map(|f| {
                     f.replace("%d", "~")
@@ -246,17 +256,53 @@ fn resolve_hosts(blocks: &[Block], default_user: &str) -> Vec<ImportHost> {
                 host,
                 auth_method: "private_key".into(),
                 proxy_jump,
-                unsupported: has_command.then(|| "Uses ProxyCommand".to_string()),
+                unsupported: unknown_code.map(|c| format!("ProxyCommand uses %{c}")),
+                proxy_command,
             }
         })
         .collect()
 }
 
-/// The `ProxyJump` entries of a profile's SSH options (`Key=value`, separated by `;` or new lines).
+/// The first `%` code in a `ProxyCommand` that can't be filled in.
+fn unsupported_code(command: &str) -> Option<char> {
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.next() {
+                Some('h' | 'p' | 'r' | 'n' | '%') => {}
+                other => return Some(other.unwrap_or(' ')),
+            }
+        }
+    }
+    None
+}
+
+/// A profile's SSH options: `Key=value`, separated by `;` or new lines. A `ProxyCommand` takes the
+/// rest of its line, since commands may contain `;` themselves.
+fn profile_options(ssh_options: &str) -> Vec<(String, String)> {
+    let mut options = Vec::new();
+    for mut line in ssh_options.lines() {
+        while !line.is_empty() {
+            let end = line.find(';').unwrap_or(line.len());
+            let Some((key, value)) = split_option(&line[..end]) else {
+                line = line.get(end + 1..).unwrap_or("");
+                continue;
+            };
+            if key == "proxycommand" {
+                options.extend(split_option(line));
+                break;
+            }
+            options.push((key, value));
+            line = line.get(end + 1..).unwrap_or("");
+        }
+    }
+    options
+}
+
+/// The `ProxyJump` entries of a profile's SSH options.
 fn proxy_jumps(ssh_options: &str) -> Vec<String> {
-    ssh_options
-        .split([';', '\n'])
-        .filter_map(split_option)
+    profile_options(ssh_options)
+        .into_iter()
         .find(|(key, value)| key == "proxyjump" && !value.eq_ignore_ascii_case("none"))
         .map(|(_, value)| {
             value
@@ -266,6 +312,50 @@ fn proxy_jumps(ssh_options: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The profile's `ProxyCommand`, with `%h`, `%p`, `%r`, `%n` and `%%` filled in.
+pub fn proxy_command(profile: &ConnectionProfile) -> AppResult<Option<String>> {
+    let Some((_, command)) = profile_options(&profile.ssh_options)
+        .into_iter()
+        .find(|(key, value)| key == "proxycommand" && !value.eq_ignore_ascii_case("none"))
+    else {
+        return Ok(None);
+    };
+    let mut out = String::new();
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let port = profile.port.to_string();
+        let value = match chars.next() {
+            Some('h') => &profile.host,
+            Some('p') => &port,
+            Some('r') => &profile.username,
+            Some('n') => &profile.name,
+            Some('%') => {
+                out.push('%');
+                continue;
+            }
+            other => {
+                return Err(AppError::Validation(format!(
+                    "ProxyCommand uses '%{}', which Hatch doesn't support",
+                    other.map(String::from).unwrap_or_default()
+                )))
+            }
+        };
+        // The result goes to a shell, so a name must not be able to add commands of its own.
+        let safe = |c: char| c.is_alphanumeric() || "._:@-".contains(c);
+        if value.starts_with('-') || !value.chars().all(safe) {
+            return Err(AppError::Validation(format!(
+                "'{value}' can't be used in a ProxyCommand"
+            )));
+        }
+        out.push_str(value);
+    }
+    Ok(Some(out))
 }
 
 /// The servers to go through to reach `profile`, first hop first. A jump host may be a saved
@@ -421,12 +511,36 @@ mod tests {
     }
 
     #[test]
-    fn skips_match_blocks_and_flags_proxy_commands() {
-        let hosts = parse("Host a\n ProxyCommand nc %h %p\nMatch user root\n Port 99\nHost b\n");
-        assert_eq!(hosts.len(), 2);
-        assert!(hosts[0].unsupported.is_some());
+    fn skips_match_blocks_and_reads_proxy_commands() {
+        let hosts = parse("Host a\n ProxyCommand nc -X 5 -x \"p q:1\" %h %p\nMatch user root\n Port 99\nHost b\nHost c\n ProxyCommand x %C\n");
+        assert_eq!(hosts.len(), 3);
+        assert_eq!(hosts[0].unsupported, None);
+        assert_eq!(
+            hosts[0].proxy_command.as_deref(),
+            Some("nc -X 5 -x \"p q:1\" %h %p")
+        );
+        assert!(hosts[2].unsupported.is_some());
         assert_eq!(hosts[1].port, 22);
         assert_eq!(hosts[1].unsupported, None);
+    }
+
+    #[test]
+    fn fills_in_proxy_commands() {
+        let with = |o: &str| proxy_command(&profile("1", "web", o));
+        assert_eq!(with("ServerAliveInterval=5").unwrap(), None);
+        assert_eq!(with("ProxyCommand=none").unwrap(), None);
+        assert_eq!(
+            with("Compression=yes; ProxyCommand=a %r@%h:%p; b 100%%")
+                .unwrap()
+                .as_deref(),
+            Some("a deploy@web.example:22; b 100%")
+        );
+        assert!(with("ProxyCommand=a %C").is_err());
+        let mut evil = profile("1", "web", "ProxyCommand=nc %h %p");
+        evil.host = "$(reboot)".into();
+        assert!(proxy_command(&evil).is_err());
+        evil.host = "-oProxyCommand=x".into();
+        assert!(proxy_command(&evil).is_err());
     }
 
     #[test]

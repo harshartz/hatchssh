@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -9,10 +9,12 @@ use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::{
     self, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate,
 };
-use russh::{ChannelMsg, Disconnect, MethodKind};
+use russh::{ChannelMsg, ChannelOpenFailure, Disconnect, MethodKind};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::{timeout, Instant};
 use uuid::Uuid;
@@ -20,6 +22,7 @@ use uuid::Uuid;
 use crate::db::{ConnectionProfile, Database};
 use crate::error::{AppError, AppResult};
 use crate::ssh_config::{evaluate_host_key, HostKeyStatus};
+use crate::ssh_import::proxy_command;
 
 const MAX_PENDING_OUTPUT_BYTES: usize = 256 * 1024;
 const HOST_KEY_PROMPT_TIMEOUT_SECS: u64 = 120;
@@ -27,6 +30,8 @@ const HOST_KEY_PROMPT_TIMEOUT_SECS: u64 = 120;
 const LINK_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// Silence after a check before the session is shown as not responding.
 const LINK_SILENCE_LIMIT: Duration = Duration::from_secs(8);
+/// How long an extra check waits for an answer (see `check_link`).
+const LINK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Payload emitted to the frontend over `ssh://host-key-verify`.
 #[derive(Debug, Clone, Serialize)]
@@ -119,7 +124,8 @@ pub struct ActiveSessionMeta {
 pub struct SessionManager {
     active_sessions: RwLock<HashMap<String, ActiveSessionMeta>>,
     pending_host_keys: Mutex<HashMap<String, PendingHostKeyPrompt>>,
-    active_tunnels: RwLock<HashMap<String, String>>,
+    /// Sessions with a `check_link` under way.
+    link_probes: StdMutex<HashSet<String>>,
 }
 
 impl SessionManager {
@@ -353,15 +359,44 @@ impl SessionManager {
                 let _ = tx.send(SessionCommand::Close);
             }
         }
-        self.active_tunnels.write().await.clear();
         let mut pending = self.pending_host_keys.lock().await;
         for (_, item) in pending.drain() {
             let _ = item.sender.send(false);
         }
     }
 
-    pub async fn is_tunnel_active(&self, tunnel_id: &str) -> bool {
-        self.active_tunnels.read().await.contains_key(tunnel_id)
+    /// Something on this session failed: find out whether its server still answers, and tell the
+    /// app. This covers sessions whose keep-alive is off, which don't check on their own.
+    pub(crate) fn check_link(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        session_id: &str,
+        handle: Arc<client::Handle<NexsshClientHandler>>,
+    ) {
+        let started = self
+            .link_probes
+            .lock()
+            .is_ok_and(|mut probes| probes.insert(session_id.to_string()));
+        if !started {
+            return;
+        }
+        let (ssh, app, session_id) = (Arc::clone(self), app.clone(), session_id.to_string());
+        tokio::spawn(async move {
+            let event = format!("ssh://link/{session_id}");
+            let ping = handle.send_ping();
+            tokio::pin!(ping);
+            if timeout(LINK_PROBE_TIMEOUT, &mut ping).await.is_err() {
+                let _ = app.emit(&event, false);
+                // Answered in the end, or the connection closed, which has its own status.
+                let _ = ping.await;
+                if !handle.is_closed() {
+                    let _ = app.emit(&event, true);
+                }
+            }
+            if let Ok(mut probes) = ssh.link_probes.lock() {
+                probes.remove(&session_id);
+            }
+        });
     }
 
     /// Create a pending host-key verification gate that resolves when the user responds in the modal.
@@ -433,10 +468,44 @@ pub(crate) struct NexsshClientHandler {
     app: AppHandle,
     /// The jump-host connection this one is tunnelled through, kept open for as long as it is needed.
     _via: Option<Arc<client::Handle<NexsshClientHandler>>>,
+    /// The running `ProxyCommand`, ended together with the connection.
+    _proxy: Option<Child>,
+    /// Where connections to a remote-forwarded port go. None refuses them.
+    forward_to: Option<(String, u16)>,
 }
 
 impl client::Handler for NexsshClientHandler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(target) = self.forward_to.clone() else {
+            reply
+                .reject(ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        tokio::spawn(async move {
+            match TcpStream::connect(&target).await {
+                Ok(mut stream) => {
+                    let _ = stream.set_nodelay(true);
+                    reply.accept().await;
+                    let mut remote = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut remote).await;
+                }
+                Err(_) => reply.reject(ChannelOpenFailure::ConnectFailed).await,
+            }
+        });
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -579,9 +648,21 @@ pub(crate) async fn connect_and_authenticate(
     profile: &ConnectionProfile,
     credentials: ConnectAuth,
 ) -> AppResult<client::Handle<NexsshClientHandler>> {
+    connect_forwarding(app, db, ssh, profile, credentials, None).await
+}
+
+/// Like `connect_and_authenticate`, passing connections to remote-forwarded ports on to `forward_to`.
+pub(crate) async fn connect_forwarding(
+    app: &AppHandle,
+    db: &Arc<StdMutex<Database>>,
+    ssh: &Arc<SessionManager>,
+    profile: &ConnectionProfile,
+    credentials: ConnectAuth,
+    forward_to: Option<(String, u16)>,
+) -> AppResult<client::Handle<NexsshClientHandler>> {
     let mut via = None;
     for (hop, hop_credentials) in credentials.jumps {
-        let handle = connect_hop(app, db, ssh, &hop, hop_credentials, via)
+        let handle = connect_hop(app, db, ssh, &hop, hop_credentials, via, None)
             .await
             .map_err(|e| match e {
                 AppError::Ssh(msg) => AppError::Ssh(format!("Jump host '{}': {msg}", hop.name)),
@@ -589,7 +670,72 @@ pub(crate) async fn connect_and_authenticate(
             })?;
         via = Some(Arc::new(handle));
     }
-    connect_hop(app, db, ssh, profile, credentials.target, via).await
+    connect_hop(app, db, ssh, profile, credentials.target, via, forward_to).await
+}
+
+/// Start a `ProxyCommand` and wait for the server's greeting through it. The first bytes read
+/// are returned, to be put back in front of the rest.
+async fn start_proxy(command: &str, wait: Duration) -> AppResult<(Child, Vec<u8>)> {
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!("exec {command}"));
+        cmd
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(command);
+        // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| AppError::Ssh(format!("ProxyCommand could not be started: {e}")))?;
+
+    let mut greeting = vec![0; 1024];
+    let read = match child.stdout.as_mut() {
+        Some(out) => timeout(wait, out.read(&mut greeting)).await,
+        None => Ok(Ok(0)),
+    };
+    let stderr = child.stderr.take();
+    match read {
+        Ok(Ok(n)) if n > 0 => {
+            greeting.truncate(n);
+            // Keep reading its messages, or it could stall on a full pipe.
+            if let Some(mut stderr) = stderr {
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+                });
+            }
+            Ok((child, greeting))
+        }
+        Ok(_) => {
+            let mut said = Vec::new();
+            if let Some(stderr) = stderr {
+                let _ = timeout(
+                    Duration::from_secs(1),
+                    stderr.take(4096).read_to_end(&mut said),
+                )
+                .await;
+            }
+            let said = String::from_utf8_lossy(&said);
+            let reason = said.lines().rev().find(|l| !l.trim().is_empty());
+            Err(AppError::Ssh(format!(
+                "ProxyCommand ended before the server answered: {}",
+                reason.unwrap_or("no reason given").trim()
+            )))
+        }
+        Err(_) => Err(AppError::Ssh(format!(
+            "ProxyCommand got no answer from the server within {}s",
+            wait.as_secs()
+        ))),
+    }
 }
 
 /// One step of the way: directly over TCP, or through the already connected `via` server.
@@ -600,6 +746,7 @@ async fn connect_hop(
     profile: &ConnectionProfile,
     credentials: AuthCredentials,
     via: Option<Arc<client::Handle<NexsshClientHandler>>>,
+    forward_to: Option<(String, u16)>,
 ) -> AppResult<client::Handle<NexsshClientHandler>> {
     let addr = format!("{}:{}", profile.host, profile.port);
     let connect_timeout = Duration::from_secs(u64::from(profile.connect_timeout_secs.max(3)));
@@ -616,13 +763,15 @@ async fn connect_hop(
     }
     let config = Arc::new(config);
 
-    let handler = NexsshClientHandler {
+    let mut handler = NexsshClientHandler {
         host: profile.host.clone(),
         port: profile.port,
         db: Arc::clone(db),
         ssh: Arc::clone(ssh),
         app: app.clone(),
         _via: via.clone(),
+        _proxy: None,
+        forward_to,
     };
 
     let mark_offline = || {
@@ -658,6 +807,20 @@ async fn connect_hop(
             }
         };
         client::connect_stream(config, channel.into_stream(), handler).await
+    } else if let Some(command) = proxy_command(profile)? {
+        let (mut child, greeting) = match start_proxy(&command, connect_timeout).await {
+            Ok(started) => started,
+            Err(e) => {
+                mark_offline();
+                return Err(e);
+            }
+        };
+        let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+            return Err(AppError::Ssh("ProxyCommand has no input or output".into()));
+        };
+        handler._proxy = Some(child);
+        let stream = tokio::io::join(std::io::Cursor::new(greeting).chain(stdout), stdin);
+        client::connect_stream(config, stream, handler).await
     } else {
         let stream = match timeout(connect_timeout, TcpStream::connect(&addr)).await {
             Ok(Ok(stream)) => stream,

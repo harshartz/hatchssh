@@ -3101,6 +3101,7 @@ dependencies = [
  "chrono",
  "gtk",
  "keyring",
+ "rand 0.10.4",
  "rand 0.8.8",
  "rusqlite",
  "russh",

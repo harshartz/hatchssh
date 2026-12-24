@@ -11,6 +11,8 @@ pub mod sftp;
 pub mod ssh_config;
 pub mod ssh_engine;
 pub mod ssh_import;
+pub mod ssh_keys;
+pub mod tunnels;
 
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -20,6 +22,7 @@ use db::Database;
 use secrets::VaultState;
 use sftp::SftpManager;
 use ssh_engine::SessionManager;
+use tunnels::TunnelManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -44,6 +47,8 @@ pub fn run() {
                 vault: Arc::new(Mutex::new(vault)),
                 ssh,
                 sftp: Arc::new(SftpManager::new()),
+                tunnels: Arc::new(TunnelManager::new()),
+                data_dir: app_data_dir,
             });
             Ok(())
         })
@@ -67,6 +72,13 @@ pub fn run() {
             commands::list_tunnels,
             commands::save_tunnel,
             commands::delete_tunnel,
+            commands::start_tunnel,
+            commands::stop_tunnel,
+            commands::generate_ssh_key,
+            commands::install_ssh_key,
+            commands::load_learned_commands,
+            commands::save_learned_commands,
+            commands::clear_learned_commands,
             commands::list_commands,
             commands::save_command,
             commands::toggle_command_favorite,
