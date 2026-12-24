@@ -143,6 +143,7 @@ describe("Hatch Application Shell", () => {
     fireEvent.click(within(tools).getByRole("button", { name: "Settings" }));
     expect(screen.getAllByRole("heading", { name: "Settings" }).length).toBeGreaterThan(0);
 
+    fireEvent.click(screen.getByRole("button", { name: "Smart features" }));
     const guard = screen.getByRole("switch", { name: "Ask before dangerous commands" });
     expect(guard).toHaveAttribute("aria-checked", "true");
     fireEvent.click(guard);

@@ -29,7 +29,6 @@ import type { AppSettings, KnownHostRecord, VaultStatus } from "@/types/nexssh";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { useHomeBackground } from "@/lib/preferences";
-import { prefersReducedMotion } from "@/lib/motion";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { SMART_FEATURES, clearLearnedCommands, useSmartRow } from "@/components/smart/SmartSettings";
@@ -50,7 +49,9 @@ interface SettingsViewProps {
   onImportSshConfig: () => void;
 }
 
-const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
+type SectionId = "appearance" | "terminal" | "smart" | "connections" | "vault" | "backup" | "known-hosts";
+
+const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "terminal", label: "Terminal", icon: Terminal },
   { id: "smart", label: "Smart features", icon: Sparkles },
@@ -78,6 +79,14 @@ const LIMITS = {
   defaultKeepAliveSecs: { min: 0, max: 3600 },
 } as const;
 type NumericKey = keyof typeof LIMITS;
+
+const SECTION_OF: Record<NumericKey, SectionId> = {
+  terminalFontSize: "terminal",
+  terminalScrollback: "terminal",
+  defaultSshPort: "connections",
+  defaultTimeoutSecs: "connections",
+  defaultKeepAliveSecs: "connections",
+};
 
 function inRange(key: NumericKey, value: number): boolean {
   const { min, max } = LIMITS[key];
@@ -115,7 +124,7 @@ export function SettingsView({
   const [masterPw, setMasterPw] = useState("");
   const [backupPw, setBackupPw] = useState("");
   const [hostQuery, setHostQuery] = useState("");
-  const [activeSection, setActiveSection] = useState(SECTIONS[0].id);
+  const [activeSection, setActiveSection] = useState<SectionId>("appearance");
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -130,24 +139,6 @@ export function SettingsView({
 
   useEffect(() => {
     if (isTauriRuntime()) void getVersion().then(setAppVersion).catch(() => undefined);
-  }, []);
-
-  // Highlight the section being read in the side navigation.
-  useEffect(() => {
-    const root = scrollRef.current;
-    if (!root) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting);
-        if (visible.length > 0) setActiveSection(visible[0].target.id);
-      },
-      { root, rootMargin: "0px 0px -70% 0px" },
-    );
-    for (const s of SECTIONS) {
-      const el = document.getElementById(s.id);
-      if (el) observer.observe(el);
-    }
-    return () => observer.disconnect();
   }, []);
 
   const dirty = !sameSettings(form, settings);
@@ -216,12 +207,13 @@ export function SettingsView({
     }
   };
 
-  const goTo = (id: string) => {
+  const goTo = (id: SectionId) => {
     setActiveSection(id);
-    document
-      .getElementById(id)
-      ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
   };
+
+  /** Topics holding a value that blocks saving; it may not be the one on screen. */
+  const invalidSections = SECTIONS.filter(({ id }) => invalid.some((k) => SECTION_OF[k] === id));
 
   const filteredHosts = useMemo(() => {
     const q = hostQuery.trim().toLowerCase();
@@ -238,296 +230,303 @@ export function SettingsView({
       : { text: "Not set up", cls: "bg-nex-muted/15 text-nex-muted" };
 
   return (
-    <div ref={scrollRef} className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-5xl gap-8 px-6 py-6">
-        {/* Side navigation */}
-        <nav className="sticky top-6 hidden w-44 shrink-0 self-start md:block" aria-label="Settings sections">
-          <div className="mb-4 px-2">
-            <h1 className="text-lg font-bold text-nex-text">Settings</h1>
-            {appVersion && <p className="font-mono text-[11px] text-nex-muted">Hatch v{appVersion}</p>}
-          </div>
-          <ul className="space-y-0.5">
-            {SECTIONS.map(({ id, label, icon: Icon }) => {
-              const active = activeSection === id;
-              return (
-                <li key={id}>
-                  <button
-                    type="button"
-                    onClick={() => goTo(id)}
-                    aria-current={active ? "true" : undefined}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
-                      active
-                        ? "bg-nex-primary/15 text-nex-text"
-                        : "text-nex-muted hover:bg-nex-card hover:text-nex-text"
-                    }`}
-                  >
-                    <Icon className={`h-4 w-4 ${active ? "text-nex-primary" : ""}`} />
-                    {label}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <main className="min-w-0 flex-1 space-y-6 pb-6">
-          <div className="md:hidden">
-            <h1 className="text-lg font-bold text-nex-text">Settings</h1>
-            {appVersion && <p className="font-mono text-[11px] text-nex-muted">Hatch v{appVersion}</p>}
-          </div>
-
-          <Section id="appearance" icon={Palette} title="Appearance" description="These apply right away.">
-            <Row title="Theme" description="Colours for the whole app.">
-              <Segmented
-                value={settings.theme}
-                onChange={onSetTheme}
-                options={[
-                  { value: "dark", label: "Dark", icon: Moon },
-                  { value: "light", label: "Light", icon: Sun },
-                ]}
-              />
-            </Row>
-            <Row
-              title="Animated home background"
-              description="A slowly turning 3D network behind the home screen. Paused when the home screen is hidden or your system asks for reduced motion."
-            >
-              <Switch checked={homeBackground} onChange={setHomeBackground} label="Animated home background" />
-            </Row>
-          </Section>
-
-          <Section id="terminal" icon={Terminal} title="Terminal" description="How sessions look and behave.">
-            <Row title="Font" description="Any monospace font installed on this computer.">
-              <div className="w-60">
-                <input
-                  type="text"
-                  list="hatch-font-presets"
-                  value={form.terminalFontFamily}
-                  onChange={(e) => set("terminalFontFamily", e.target.value)}
-                  spellCheck={false}
-                  aria-label="Terminal font"
-                  className={inputClass}
-                />
-                <datalist id="hatch-font-presets">
-                  {FONT_PRESETS.map((f) => (
-                    <option key={f} value={f} />
-                  ))}
-                </datalist>
-              </div>
-            </Row>
-            <Row title="Font size" description={`${LIMITS.terminalFontSize.min} to ${LIMITS.terminalFontSize.max} px.`}>
-              <Stepper
-                value={form.terminalFontSize}
-                onChange={(v) => set("terminalFontSize", v)}
-                {...LIMITS.terminalFontSize}
-                unit="px"
-                label="Font size"
-              />
-            </Row>
-            <div className="px-5 pb-4">
-              <TerminalPreview fontFamily={form.terminalFontFamily} fontSize={form.terminalFontSize} />
-            </div>
-            <Row title="Scrollback" description="Lines kept for scrolling back. More lines use more memory.">
-              <NumberField
-                value={form.terminalScrollback}
-                onChange={(v) => set("terminalScrollback", v)}
-                {...LIMITS.terminalScrollback}
-                step={500}
-                unit="lines"
-                label="Scrollback lines"
-              />
-            </Row>
-            <Row
-              title="Copy on select, paste on right-click"
-              description="Selecting text copies it; right-clicking pastes into the session."
-            >
-              <Switch
-                checked={form.terminalCopyOnSelect}
-                onChange={(v) => set("terminalCopyOnSelect", v)}
-                label="Copy on select"
-              />
-            </Row>
-          </Section>
-
-          <Section
-            id="smart"
-            icon={Sparkles}
-            title="Smart features"
-            description="These work without AI, using only this computer and your servers. They apply right away."
-          >
-            {SMART_FEATURES.map((f) => (
-              <SmartRow key={f.id} {...f} />
-            ))}
-            <Row
-              title="Learned commands"
-              description={
-                isCommandHistorySaved()
-                  ? "Kept encrypted on this computer, and forgotten after 90 days without use. Commands that look like they contain a password or token are skipped."
-                  : "Forgotten when Hatch closes: saving them needs a system keyring or an unlocked password vault."
-              }
-            >
-              <button type="button" onClick={() => void clearLearnedCommands()} className={secondaryButton}>
-                Clear
-              </button>
-            </Row>
-          </Section>
-
-          <Section
-            id="connections"
-            icon={Network}
-            title="Connections"
-            description="Defaults for new sessions. Each saved session can override them."
-          >
-            <Row title="Import from SSH config" description="Add the servers in ~/.ssh/config, including jump hosts.">
-              <button type="button" onClick={onImportSshConfig} className={secondaryButton}>
-                Choose servers…
-              </button>
-            </Row>
-            <Row title="Default port" description="Port used when a session doesn't set one.">
-              <NumberField
-                value={form.defaultSshPort}
-                onChange={(v) => set("defaultSshPort", v)}
-                {...LIMITS.defaultSshPort}
-                label="Default port"
-              />
-            </Row>
-            <Row title="Connection timeout" description="How long to wait for a server before giving up.">
-              <NumberField
-                value={form.defaultTimeoutSecs}
-                onChange={(v) => set("defaultTimeoutSecs", v)}
-                {...LIMITS.defaultTimeoutSecs}
-                unit="sec"
-                label="Connection timeout"
-              />
-            </Row>
-            <Row title="Keep-alive interval" description="Ping idle sessions so they aren't dropped. 0 turns it off.">
-              <NumberField
-                value={form.defaultKeepAliveSecs}
-                onChange={(v) => set("defaultKeepAliveSecs", v)}
-                {...LIMITS.defaultKeepAliveSecs}
-                unit="sec"
-                label="Keep-alive interval"
-              />
-            </Row>
-          </Section>
-
-          <Section
-            id="vault"
-            icon={KeyRound}
-            title="Password vault"
-            description="Hatch keeps passwords in your system keyring. When no keyring is available, it uses this encrypted vault, protected by a master password."
-            aside={<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${vaultBadge.cls}`}>{vaultBadge.text}</span>}
-          >
-            <div className="px-5 py-4">
-              {vaultStatus.unlocked ? (
-                <div className="flex items-center justify-between gap-4">
-                  <p className="text-xs text-nex-muted">The vault is open for this session of Hatch.</p>
-                  <button type="button" onClick={() => void onLockVault().catch(fail)} className={secondaryButton}>
-                    <Lock className="h-3.5 w-3.5 text-nex-warning" />
-                    Lock now
-                  </button>
-                </div>
-              ) : (
-                <form
-                  className="flex flex-wrap items-start gap-2.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleUnlock();
-                  }}
+    <div className="flex h-full flex-col md:flex-row">
+      {/* Topics: a menu beside the page, or a row above it in a narrow window. */}
+      <nav
+        className="shrink-0 border-b border-nex-border p-3 md:w-52 md:overflow-y-auto md:border-b-0 md:border-r md:px-3 md:py-5"
+        aria-label="Settings topics"
+      >
+        <div className="mb-2 px-2.5 md:mb-4">
+          <h1 className="text-lg font-bold text-nex-text">Settings</h1>
+          {appVersion && <p className="font-mono text-[11px] text-nex-muted">Hatch v{appVersion}</p>}
+        </div>
+        <ul className="flex flex-wrap gap-0.5 md:block md:space-y-0.5">
+          {SECTIONS.map(({ id, label, icon: Icon }) => {
+            const active = activeSection === id;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => goTo(id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                    active
+                      ? "bg-nex-primary/15 text-nex-text"
+                      : "text-nex-muted hover:bg-nex-card hover:text-nex-text"
+                  }`}
                 >
-                  <div className="min-w-[220px] flex-1">
-                    <PasswordInput
-                      value={masterPw}
-                      onChange={setMasterPw}
-                      placeholder={vaultStatus.initialized ? "Master password" : "Choose a master password"}
-                      aria-label="Master password"
-                      className={inputClass}
-                    />
-                  </div>
-                  <button type="submit" className={primaryButton} disabled={!masterPw}>
-                    <Unlock className="h-3.5 w-3.5" />
-                    {vaultStatus.initialized ? "Unlock" : "Set up vault"}
-                  </button>
-                </form>
-              )}
-            </div>
-            <Row title="Ask for the master password at launch" description="Show a lock screen when Hatch starts, once the vault is set up.">
-              <Switch
-                checked={form.requireMasterPassword}
-                onChange={(v) => set("requireMasterPassword", v)}
-                label="Ask for the master password at launch"
-              />
-            </Row>
-          </Section>
-
-          <Section
-            id="backup"
-            icon={Archive}
-            title="Backup"
-            description="Save sessions, groups, tunnels, commands, snippets, known hosts, passwords, workspaces and smart settings to one encrypted file, or restore from one."
-          >
-            <div className="space-y-3 px-5 py-4">
-              <PasswordInput
-                value={backupPw}
-                onChange={setBackupPw}
-                placeholder="Backup password"
-                aria-label="Backup password"
-                className={inputClass}
-              />
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button type="button" onClick={() => void handleExport()} disabled={!backupPw} className={secondaryButton}>
-                  <Download className="h-3.5 w-3.5 text-nex-accent" />
-                  Export backup…
+                  <Icon className={`h-4 w-4 ${active ? "text-nex-primary" : ""}`} />
+                  {label}
                 </button>
-                <button type="button" onClick={() => void handleImport()} disabled={!backupPw} className={secondaryButton}>
-                  <Upload className="h-3.5 w-3.5 text-nex-primary" />
-                  Restore from backup…
-                </button>
-                <span className="text-[11px] text-nex-muted">
-                  {backupPw ? "Keep this password: the file can't be opened without it." : "Enter a password to enable."}
-                </span>
-              </div>
-            </div>
-          </Section>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
 
-          <Section
-            id="known-hosts"
-            icon={Fingerprint}
-            title="Known hosts"
-            description="Servers whose identity you've accepted. If a server's key changes, Hatch warns you before connecting."
-            aside={<span className="rounded-full bg-nex-sidebar px-2.5 py-1 text-[11px] font-semibold text-nex-muted ring-1 ring-nex-border">{knownHosts.length}</span>}
-          >
-            <div className="space-y-3 px-5 py-4">
-              {knownHosts.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-nex-border px-4 py-6 text-center text-xs text-nex-muted">
-                  No servers yet. They appear here after your first connection to each one.
+      <main ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
+          {activeSection === "appearance" && (
+            <Section icon={Palette} title="Appearance" description="These apply right away.">
+              <Row title="Theme" description="Colours for the whole app.">
+                <Segmented
+                  value={settings.theme}
+                  onChange={onSetTheme}
+                  options={[
+                    { value: "dark", label: "Dark", icon: Moon },
+                    { value: "light", label: "Light", icon: Sun },
+                  ]}
+                />
+              </Row>
+              <Row
+                title="Animated home background"
+                description="A slowly turning 3D network behind the home screen. Paused when the home screen is hidden or your system asks for reduced motion."
+              >
+                <Switch checked={homeBackground} onChange={setHomeBackground} label="Animated home background" />
+              </Row>
+            </Section>
+          )}
+
+          {activeSection === "terminal" && (
+            <Section icon={Terminal} title="Terminal" description="How sessions look and behave.">
+              <Row title="Font" description="Any monospace font installed on this computer.">
+                <div className="w-60">
+                  <input
+                    type="text"
+                    list="hatch-font-presets"
+                    value={form.terminalFontFamily}
+                    onChange={(e) => set("terminalFontFamily", e.target.value)}
+                    spellCheck={false}
+                    aria-label="Terminal font"
+                    className={inputClass}
+                  />
+                  <datalist id="hatch-font-presets">
+                    {FONT_PRESETS.map((f) => (
+                      <option key={f} value={f} />
+                    ))}
+                  </datalist>
                 </div>
-              ) : (
-                <>
-                  {knownHosts.length > 4 && (
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-nex-muted" />
-                      <input
-                        type="search"
-                        value={hostQuery}
-                        onChange={(e) => setHostQuery(e.target.value)}
-                        placeholder="Filter by host, key type or fingerprint"
-                        aria-label="Filter known hosts"
-                        className={`${inputClass} pl-8`}
+              </Row>
+              <Row title="Font size" description={`${LIMITS.terminalFontSize.min} to ${LIMITS.terminalFontSize.max} px.`}>
+                <Stepper
+                  value={form.terminalFontSize}
+                  onChange={(v) => set("terminalFontSize", v)}
+                  {...LIMITS.terminalFontSize}
+                  unit="px"
+                  label="Font size"
+                />
+              </Row>
+              <div className="px-5 py-4">
+                <TerminalPreview fontFamily={form.terminalFontFamily} fontSize={form.terminalFontSize} />
+              </div>
+              <Row title="Scrollback" description="Lines kept for scrolling back. More lines use more memory.">
+                <NumberField
+                  value={form.terminalScrollback}
+                  onChange={(v) => set("terminalScrollback", v)}
+                  {...LIMITS.terminalScrollback}
+                  step={500}
+                  unit="lines"
+                  label="Scrollback lines"
+                />
+              </Row>
+              <Row
+                title="Copy on select, paste on right-click"
+                description="Selecting text copies it; right-clicking pastes into the session."
+              >
+                <Switch
+                  checked={form.terminalCopyOnSelect}
+                  onChange={(v) => set("terminalCopyOnSelect", v)}
+                  label="Copy on select"
+                />
+              </Row>
+            </Section>
+          )}
+
+          {activeSection === "smart" && (
+            <Section
+              icon={Sparkles}
+              title="Smart features"
+              description="These work without AI, using only this computer and your servers. They apply right away."
+            >
+              {SMART_FEATURES.map((f) => (
+                <SmartRow key={f.id} {...f} />
+              ))}
+              <Row
+                title="Learned commands"
+                description={
+                  isCommandHistorySaved()
+                    ? "Kept encrypted on this computer, and forgotten after 90 days without use. Commands that look like they contain a password or token are skipped."
+                    : "Forgotten when Hatch closes: saving them needs a system keyring or an unlocked password vault."
+                }
+              >
+                <button type="button" onClick={() => void clearLearnedCommands()} className={secondaryButton}>
+                  Clear
+                </button>
+              </Row>
+            </Section>
+          )}
+
+          {activeSection === "connections" && (
+            <Section
+              icon={Network}
+              title="Connections"
+              description="Defaults for new sessions. Each saved session can override them."
+            >
+              <Row title="Import from SSH config" description="Add the servers in ~/.ssh/config, including jump hosts.">
+                <button type="button" onClick={onImportSshConfig} className={secondaryButton}>
+                  Choose servers…
+                </button>
+              </Row>
+              <Row title="Default port" description="Port used when a session doesn't set one.">
+                <NumberField
+                  value={form.defaultSshPort}
+                  onChange={(v) => set("defaultSshPort", v)}
+                  {...LIMITS.defaultSshPort}
+                  label="Default port"
+                />
+              </Row>
+              <Row title="Connection timeout" description="How long to wait for a server before giving up.">
+                <NumberField
+                  value={form.defaultTimeoutSecs}
+                  onChange={(v) => set("defaultTimeoutSecs", v)}
+                  {...LIMITS.defaultTimeoutSecs}
+                  unit="sec"
+                  label="Connection timeout"
+                />
+              </Row>
+              <Row title="Keep-alive interval" description="Ping idle sessions so they aren't dropped. 0 turns it off.">
+                <NumberField
+                  value={form.defaultKeepAliveSecs}
+                  onChange={(v) => set("defaultKeepAliveSecs", v)}
+                  {...LIMITS.defaultKeepAliveSecs}
+                  unit="sec"
+                  label="Keep-alive interval"
+                />
+              </Row>
+            </Section>
+          )}
+
+          {activeSection === "vault" && (
+            <Section
+              icon={KeyRound}
+              title="Password vault"
+              description="Hatch keeps passwords in your system keyring. When no keyring is available, it uses this encrypted vault, protected by a master password."
+              aside={<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${vaultBadge.cls}`}>{vaultBadge.text}</span>}
+            >
+              <div className="px-5 py-4">
+                {vaultStatus.unlocked ? (
+                  <div className="flex items-center justify-between gap-4">
+                    <p className="text-xs text-nex-muted">The vault is open for this session of Hatch.</p>
+                    <button type="button" onClick={() => void onLockVault().catch(fail)} className={secondaryButton}>
+                      <Lock className="h-3.5 w-3.5 text-nex-warning" />
+                      Lock now
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    className="flex flex-wrap items-start gap-2.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleUnlock();
+                    }}
+                  >
+                    <div className="min-w-[220px] flex-1">
+                      <PasswordInput
+                        value={masterPw}
+                        onChange={setMasterPw}
+                        placeholder={vaultStatus.initialized ? "Master password" : "Choose a master password"}
+                        aria-label="Master password"
+                        className={inputClass}
                       />
                     </div>
-                  )}
-                  <div className="divide-y divide-nex-border overflow-hidden rounded-lg border border-nex-border bg-nex-bg">
-                    {filteredHosts.map((kh) => (
-                      <KnownHostRow key={kh.id} host={kh} onDelete={onDeleteKnownHost} />
-                    ))}
-                    {filteredHosts.length === 0 && (
-                      <p className="px-4 py-4 text-center text-xs text-nex-muted">No hosts match “{hostQuery}”.</p>
-                    )}
+                    <button type="submit" className={primaryButton} disabled={!masterPw}>
+                      <Unlock className="h-3.5 w-3.5" />
+                      {vaultStatus.initialized ? "Unlock" : "Set up vault"}
+                    </button>
+                  </form>
+                )}
+              </div>
+              <Row title="Ask for the master password at launch" description="Show a lock screen when Hatch starts, once the vault is set up.">
+                <Switch
+                  checked={form.requireMasterPassword}
+                  onChange={(v) => set("requireMasterPassword", v)}
+                  label="Ask for the master password at launch"
+                />
+              </Row>
+            </Section>
+          )}
+
+          {activeSection === "backup" && (
+            <Section
+              icon={Archive}
+              title="Backup"
+              description="Save sessions, groups, tunnels, commands, snippets, known hosts, passwords, workspaces and smart settings to one encrypted file, or restore from one."
+            >
+              <div className="space-y-3 px-5 py-4">
+                <PasswordInput
+                  value={backupPw}
+                  onChange={setBackupPw}
+                  placeholder="Backup password"
+                  aria-label="Backup password"
+                  className={inputClass}
+                />
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button type="button" onClick={() => void handleExport()} disabled={!backupPw} className={secondaryButton}>
+                    <Download className="h-3.5 w-3.5 text-nex-accent" />
+                    Export backup…
+                  </button>
+                  <button type="button" onClick={() => void handleImport()} disabled={!backupPw} className={secondaryButton}>
+                    <Upload className="h-3.5 w-3.5 text-nex-primary" />
+                    Restore from backup…
+                  </button>
+                  <span className="text-[11px] text-nex-muted">
+                    {backupPw ? "Keep this password: the file can't be opened without it." : "Enter a password to enable."}
+                  </span>
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {activeSection === "known-hosts" && (
+            <Section
+              icon={Fingerprint}
+              title="Known hosts"
+              description="Servers whose identity you've accepted. If a server's key changes, Hatch warns you before connecting."
+              aside={<span className="rounded-full bg-nex-sidebar px-2.5 py-1 text-[11px] font-semibold text-nex-muted ring-1 ring-nex-border">{knownHosts.length}</span>}
+            >
+              <div className="space-y-3 px-5 py-4">
+                {knownHosts.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-nex-border px-4 py-6 text-center text-xs text-nex-muted">
+                    No servers yet. They appear here after your first connection to each one.
                   </div>
-                </>
-              )}
-            </div>
-          </Section>
+                ) : (
+                  <>
+                    {knownHosts.length > 4 && (
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-nex-muted" />
+                        <input
+                          type="search"
+                          value={hostQuery}
+                          onChange={(e) => setHostQuery(e.target.value)}
+                          placeholder="Filter by host, key type or fingerprint"
+                          aria-label="Filter known hosts"
+                          className={`${inputClass} pl-8`}
+                        />
+                      </div>
+                    )}
+                    <div className="divide-y divide-nex-border overflow-hidden rounded-lg border border-nex-border bg-nex-bg">
+                      {filteredHosts.map((kh) => (
+                        <KnownHostRow key={kh.id} host={kh} onDelete={onDeleteKnownHost} />
+                      ))}
+                      {filteredHosts.length === 0 && (
+                        <p className="px-4 py-4 text-center text-xs text-nex-muted">No hosts match “{hostQuery}”.</p>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </Section>
+          )}
 
           {/* Save bar: only while there are unsaved changes. */}
           {dirty && (
@@ -535,7 +534,9 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-4 rounded-xl border border-nex-border bg-nex-card/95 px-4 py-3 shadow-2xl backdrop-blur">
                 <p className="text-xs text-nex-text">
                   {invalid.length > 0 ? (
-                    <span className="text-nex-error">Fix the highlighted values to save.</span>
+                    <span className="text-nex-error">
+                      Fix the highlighted values in {invalidSections.map((x) => x.label).join(" and ")} to save.
+                    </span>
                   ) : (
                     "You have unsaved changes."
                   )}
@@ -558,21 +559,19 @@ export function SettingsView({
               </div>
             </div>
           )}
-        </main>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }
 
 function Section({
-  id,
   icon: Icon,
   title,
   description,
   aside,
   children,
 }: {
-  id: string;
   icon: LucideIcon;
   title: string;
   description?: string;
@@ -580,7 +579,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-6 overflow-hidden rounded-xl border border-nex-border bg-nex-card">
+    <section className="animate-fade-in overflow-hidden rounded-xl border border-nex-border bg-nex-card">
       <header className="flex items-start justify-between gap-4 border-b border-nex-border px-5 py-4">
         <div className="flex gap-3">
           <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-nex-primary/15">
@@ -591,7 +590,7 @@ function Section({
             {description && <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-nex-muted">{description}</p>}
           </div>
         </div>
-        {aside}
+        {aside && <div className="shrink-0 whitespace-nowrap">{aside}</div>}
       </header>
       <div className="divide-y divide-nex-border/60">{children}</div>
     </section>
