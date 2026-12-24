@@ -3,6 +3,8 @@
 All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-24
 ### Added
 - Round button on the edge of the sidebar (and Ctrl+Shift+S) to close and open the sidebar; the choice is remembered.
 - Automatic reconnect: a dropped session comes back in the same tab, with its scrollback and folder.
