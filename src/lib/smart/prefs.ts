@@ -13,6 +13,16 @@ export type SmartFeature =
   | "clickableOutput"
   | "serverDetection";
 
+export const SMART_FEATURE_IDS: SmartFeature[] = [
+  "autoReconnect",
+  "commandGuard",
+  "serverAlerts",
+  "commandDone",
+  "suggestions",
+  "clickableOutput",
+  "serverDetection",
+];
+
 const storageKey = (feature: SmartFeature) => `nexssh.smart.${feature}`;
 const listeners = new Set<() => void>();
 /** Choices made in this window, so they still apply when storage is unavailable. */

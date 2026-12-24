@@ -451,3 +451,8 @@
     transition-duration: 1ms !important;
   }
 }
+
+/* Page spacing (space-y-*) must not push a dialog's backdrop down. */
+.nex-modal {
+  margin: 0 !important;
+}

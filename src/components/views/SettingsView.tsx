@@ -33,6 +33,7 @@ import { prefersReducedMotion } from "@/lib/motion";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { SMART_FEATURES, clearLearnedCommands, useSmartRow } from "@/components/smart/SmartSettings";
+import { isCommandHistorySaved } from "@/lib/smart/commandHistory";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -358,9 +359,13 @@ export function SettingsView({
             ))}
             <Row
               title="Learned commands"
-              description="Kept on this computer for suggestions. Commands that look like they contain a password or token are skipped."
+              description={
+                isCommandHistorySaved()
+                  ? "Kept encrypted on this computer, and forgotten after 90 days without use. Commands that look like they contain a password or token are skipped."
+                  : "Forgotten when Hatch closes: saving them needs a system keyring or an unlocked password vault."
+              }
             >
-              <button type="button" onClick={clearLearnedCommands} className={secondaryButton}>
+              <button type="button" onClick={() => void clearLearnedCommands()} className={secondaryButton}>
                 Clear
               </button>
             </Row>
@@ -458,7 +463,7 @@ export function SettingsView({
             id="backup"
             icon={Archive}
             title="Backup"
-            description="Save sessions, groups, tunnels, commands, snippets, known hosts and passwords to one encrypted file, or restore from one."
+            description="Save sessions, groups, tunnels, commands, snippets, known hosts, passwords, workspaces and smart settings to one encrypted file, or restore from one."
           >
             <div className="space-y-3 px-5 py-4">
               <PasswordInput

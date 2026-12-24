@@ -36,6 +36,22 @@ export function loadWorkspaces(): Workspace[] {
   }
 }
 
+function storeWorkspaces(list: Workspace[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Storage unavailable: kept until the app restarts.
+  }
+}
+
+/** Add workspaces from a backup; they replace ones with the same name. */
+export function mergeWorkspaces(data: unknown): void {
+  if (!Array.isArray(data)) return;
+  const added = data.filter(isWorkspace);
+  const names = new Set(added.map((w) => w.name.toLowerCase()));
+  storeWorkspaces([...loadWorkspaces().filter((w) => !names.has(w.name.toLowerCase())), ...added]);
+}
+
 /** Describe what is open now. One-off Quick Connect sessions have nothing saved to reopen. */
 export function captureWorkspace(name: string, tabs: TerminalTab[], state: PaneState): Workspace {
   const saved = (sessionId: string | null) => tabs.find((t) => t.sessionId === sessionId)?.connectionId || null;
@@ -53,11 +69,7 @@ export function useWorkspaces() {
   const store = useCallback((change: (list: Workspace[]) => Workspace[]) => {
     setWorkspaces((prev) => {
       const next = change(prev);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Storage unavailable: kept until the app restarts.
-      }
+      storeWorkspaces(next);
       return next;
     });
   }, []);
@@ -67,5 +79,7 @@ export function useWorkspaces() {
     [store]
   );
   const remove = useCallback((id: string) => store((list) => list.filter((w) => w.id !== id)), [store]);
-  return { workspaces, save, remove };
+  /** Read them again after a backup was restored. */
+  const reload = useCallback(() => setWorkspaces(loadWorkspaces()), []);
+  return { workspaces, save, remove, reload };
 }

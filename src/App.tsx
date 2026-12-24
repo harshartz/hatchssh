@@ -54,7 +54,8 @@ import { ImportSshConfigModal } from "@/components/smart/ImportSshConfigModal";
 import { SaveWorkspaceModal } from "@/components/smart/SaveWorkspaceModal";
 import { buildPalette } from "@/components/smart/paletteItems";
 import { isProduction } from "@/lib/smart/commandGuard";
-import { looksSecret } from "@/lib/smart/commandHistory";
+import { loadCommandHistory, looksSecret } from "@/lib/smart/commandHistory";
+import { collectClientState, restoreClientState } from "@/lib/smart/clientState";
 import { formatDuration, notify } from "@/lib/smart/notify";
 import { isSmartOn, useSmart } from "@/lib/smart/prefs";
 import { describeServer } from "@/lib/smart/serverCommands";
@@ -81,6 +82,7 @@ import type {
   TerminalTab,
   TransferRecord,
   TunnelProfile,
+  TunnelStatusEvent,
   UpsertConnectionPayload,
   VaultStatus,
 } from "@/types/nexssh";
@@ -186,13 +188,19 @@ export function App() {
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const tunnelsRef = useRef(tunnels);
+  tunnelsRef.current = tunnels;
+  /** Tabs (by key) whose tunnels were started, so one stopped by hand stays stopped on a reconnect. */
+  const tunnelsStartedFor = useRef(new Set<string>());
+  /** Tunnels started with a session; they stop when the last tab for that server closes. */
+  const autoTunnels = useRef(new Set<string>());
   /** Tabs with a new session on the way. */
   const reopening = useRef(new Set<string>());
   // undefined = closed; the text is what the search starts with.
   const [palette, setPalette] = useState<string | undefined>(undefined);
   const [importOpen, setImportOpen] = useState(false);
   const [savingWorkspace, setSavingWorkspace] = useState(false);
-  const { workspaces, save: saveWorkspace, remove: removeWorkspace } = useWorkspaces();
+  const { workspaces, save: saveWorkspace, remove: removeWorkspace, reload: reloadWorkspaces } = useWorkspaces();
   /** What each connected session's server runs. */
   const [serverInfo, setServerInfo] = useState<Record<string, ServerInfo>>({});
   const [alertsOn] = useSmart("serverAlerts");
@@ -254,7 +262,50 @@ export function App() {
 
   useEffect(() => {
     void loadWorkspace();
+    void loadCommandHistory();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<TunnelStatusEvent>("tunnel://status", ({ payload }) => {
+      const { id, status, message } = payload;
+      const isActive = status !== "stopped" && status !== "error";
+      const tunnel = tunnelsRef.current.find((t) => t.id === id);
+      setTunnels((prev) => prev.map((t) => (t.id === id ? { ...t, status, message, isActive } : t)));
+      if (status === "error") {
+        toast(`Tunnel failed: ${tunnel?.name ?? "unknown"}`, { kind: "error", detail: message ?? undefined });
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  /** Start the tunnels that go with a server, the first time one of its tabs connects. */
+  const startTunnelsFor = useCallback((tab: TerminalTab) => {
+    if (!tab.connectionId || tunnelsStartedFor.current.has(tabKey(tab))) return;
+    tunnelsStartedFor.current.add(tabKey(tab));
+    for (const t of tunnelsRef.current) {
+      if (!t.autoStart || t.isActive || t.connectionId !== tab.connectionId) continue;
+      autoTunnels.current.add(t.id);
+      // A failure arrives as a status event.
+      void api.startTunnel(t.id).catch(() => undefined);
+    }
+  }, []);
+
+  const stopTunnelsFor = useCallback((connectionId: string) => {
+    for (const t of tunnelsRef.current) {
+      if (t.connectionId === connectionId && autoTunnels.current.delete(t.id)) {
+        void api.stopTunnel(t.id).catch(() => undefined);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -501,6 +552,8 @@ export function App() {
     (sessionId: string, status: SessionStatus, errorMessage?: string) => {
       if (status === "disconnected" || status === "error") forgetServerFeed(sessionId);
       reconnect.onStatus(sessionId, status, errorMessage);
+      const connected = status === "connected" && tabsRef.current.find((t) => t.sessionId === sessionId);
+      if (connected) startTunnelsFor(connected);
       if (status === "connected" && isSmartOn("serverDetection")) {
         api
           .detectServer(sessionId)
@@ -521,7 +574,7 @@ export function App() {
         )
       );
     },
-    [reconnect.onStatus]
+    [reconnect.onStatus, startTunnelsFor]
   );
 
   const handleTabLinkChange = useCallback((sessionId: string, responding: boolean) => {
@@ -624,6 +677,10 @@ export function App() {
       setServerInfo(({ [sessionId]: _closed, ...rest }) => rest);
       const next = tabs.filter((t) => t.sessionId !== sessionId);
       setTabs(next);
+      if (closing) {
+        tunnelsStartedFor.current.delete(tabKey(closing));
+        if (!next.some((t) => t.connectionId === closing.connectionId)) stopTunnelsFor(closing.connectionId);
+      }
       setPaneState((prev) =>
         removeSession(
           prev,
@@ -635,7 +692,7 @@ export function App() {
         setSection("home");
       }
     },
-    [tabs, section, reconnect.cancel]
+    [tabs, section, reconnect.cancel, stopTunnelsFor]
   );
 
   /** User-initiated close: confirm first if the session is still live. */
@@ -762,7 +819,11 @@ export function App() {
           isFavorite: false,
           connectTimeoutSecs: settings.defaultTimeoutSecs,
           keepAliveIntervalSecs: settings.defaultKeepAliveSecs,
-          sshOptions: h.proxyJump ? `ProxyJump=${h.proxyJump}` : "",
+          sshOptions: h.proxyJump
+            ? `ProxyJump=${h.proxyJump}`
+            : h.proxyCommand
+              ? `ProxyCommand=${h.proxyCommand}`
+              : "",
           notes: "",
         });
       }
@@ -997,6 +1058,19 @@ export function App() {
                 {section === "keys" && (
                   <SshKeysView
                     keys={sshKeys}
+                    connections={connections}
+                    onGenerateKey={async ({ name, algorithm, passphrase, description }) => {
+                      await api.generateSshKey(name, algorithm, passphrase, description);
+                      await loadWorkspace();
+                      toast("SSH key created", { detail: name });
+                    }}
+                    onInstallKey={async (key, connection, useForLogin) => {
+                      const added = await api.installSshKey(key.id, connection.id, useForLogin);
+                      await loadWorkspace();
+                      toast(added ? `Key added to ${connection.name}` : `${connection.name} already had this key`, {
+                        detail: useForLogin ? "The session now logs in with it." : undefined,
+                      });
+                    }}
                     onSaveKey={async (payload) => {
                       await api.saveSshKey(payload);
                       await loadWorkspace();
@@ -1022,6 +1096,11 @@ export function App() {
                     onDeleteTunnel={async (id) => {
                       await api.deleteTunnel(id);
                       await loadWorkspace();
+                    }}
+                    onStartTunnel={(id) => api.startTunnel(id).catch(() => undefined)}
+                    onStopTunnel={(id) => {
+                      autoTunnels.current.delete(id);
+                      return api.stopTunnel(id).catch((err) => setBannerNotice(String(err)));
                     }}
                   />
                 )}
@@ -1087,14 +1166,17 @@ export function App() {
                     onUnlockVault={async (pw) => {
                       const status = await api.unlockVault(pw);
                       setVaultStatus(status);
+                      void loadCommandHistory();
                     }}
                     onLockVault={async () => {
                       const status = await api.lockVault();
                       setVaultStatus(status);
                     }}
-                    onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw)}
+                    onExportBackup={async (path, pw) => api.exportEncryptedBackup(path, pw, collectClientState())}
                     onImportBackup={async (path, pw) => {
-                      const count = await api.importEncryptedBackup(path, pw);
+                      const { count, clientState } = await api.importEncryptedBackup(path, pw);
+                      restoreClientState(clientState);
+                      reloadWorkspaces();
                       await loadWorkspace();
                       return count;
                     }}
@@ -1257,6 +1339,7 @@ export function App() {
         <MasterPasswordModal
           onUnlock={async (password) => {
             const status = await api.unlockVault(password);
+            void loadCommandHistory();
             setVaultStatus(status);
           }}
         />

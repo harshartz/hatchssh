@@ -46,7 +46,11 @@ export function useSmartRow(id: SmartFeature) {
   return { checked, onChange };
 }
 
-export function clearLearnedCommands() {
-  clearCommandHistory();
-  toast("Learned commands cleared", { kind: "info" });
+export async function clearLearnedCommands() {
+  try {
+    await clearCommandHistory();
+    toast("Learned commands cleared", { kind: "info" });
+  } catch (err) {
+    toast("Learned commands could not be cleared", { kind: "error", detail: String(err) });
+  }
 }

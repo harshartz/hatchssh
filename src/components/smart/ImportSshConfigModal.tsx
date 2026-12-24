@@ -113,7 +113,7 @@ export function ImportSshConfigModal({ connections, onImport, onClose }: ImportS
                     <span className="block truncate font-mono text-xs text-nex-muted">
                       {h.username}@{h.host}
                       {h.port !== 22 && `:${h.port}`}
-                      {h.proxyJump && ` via ${h.proxyJump}`}
+                      {h.proxyJump ? ` via ${h.proxyJump}` : h.proxyCommand && " via ProxyCommand"}
                     </span>
                   </span>
                   <span className="shrink-0 text-xs text-nex-muted">

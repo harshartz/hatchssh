@@ -113,6 +113,7 @@ export interface ImportHost {
   authMethod: "private_key" | "agent";
   identityFile: string | null;
   proxyJump: string | null;
+  proxyCommand: string | null;
   unsupported: string | null;
 }
 
@@ -158,7 +159,20 @@ export interface TunnelProfile {
   localPort: number;
   remoteHost: string;
   remotePort: number;
+  /** Start together with a session to its server. */
+  autoStart: boolean;
   isActive: boolean;
+  status: TunnelState;
+  message: string | null;
+}
+
+export type TunnelState = "stopped" | "starting" | "running" | "reconnecting" | "error";
+
+/** Payload of `tunnel://status`. */
+export interface TunnelStatusEvent {
+  id: string;
+  status: TunnelState;
+  message: string | null;
 }
 
 export interface UpsertTunnelPayload {
@@ -170,6 +184,7 @@ export interface UpsertTunnelPayload {
   localPort: number;
   remoteHost: string;
   remotePort: number;
+  autoStart: boolean;
 }
 
 export interface CommandItem {
