@@ -2,40 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Palette channels (space-separated RGB) so Tailwind opacity modifiers work. */
+/* Kept soft on purpose: no pure white or near-black, and muted accents, for long sessions.
+   Palette channels (space-separated RGB) so Tailwind opacity modifiers work. */
 :root,
 .dark {
   color-scheme: dark;
-  --nex-bg: 11 16 32;
-  --nex-sidebar: 16 24 43;
-  --nex-card: 21 31 53;
-  --nex-border: 30 41 59;
-  --nex-primary: 88 101 242;
-  --nex-secondary: 124 58 237;
-  --nex-accent: 0 194 255;
-  --nex-success: 34 197 94;
-  --nex-warning: 245 158 11;
-  --nex-error: 239 68 68;
-  --nex-text: 248 250 252;
-  --nex-muted: 148 163 184;
-  --nex-scroll: 51 65 85;
+  --nex-bg: 17 21 33;
+  --nex-sidebar: 22 27 41;
+  --nex-card: 28 34 50;
+  --nex-border: 43 51 69;
+  --nex-primary: 94 106 206;
+  --nex-secondary: 128 98 200;
+  --nex-accent: 63 169 209;
+  --nex-success: 84 176 122;
+  --nex-warning: 212 160 72;
+  --nex-error: 214 90 92;
+  --nex-text: 214 220 232;
+  --nex-muted: 150 162 182;
+  --nex-scroll: 58 68 88;
 }
 
 .light {
   color-scheme: light;
-  --nex-bg: 255 255 255;
-  --nex-sidebar: 246 247 249;
-  --nex-card: 255 255 255;
-  --nex-border: 226 230 236;
-  --nex-primary: 79 91 213;
-  --nex-secondary: 124 58 237;
-  --nex-accent: 8 145 178;
-  --nex-success: 22 163 74;
-  --nex-warning: 217 119 6;
-  --nex-error: 220 38 38;
-  --nex-text: 15 23 42;
-  --nex-muted: 100 116 139;
-  --nex-scroll: 203 213 225;
+  --nex-bg: 246 247 249;
+  --nex-sidebar: 237 239 243;
+  --nex-card: 252 252 253;
+  --nex-border: 216 221 229;
+  --nex-primary: 80 92 196;
+  --nex-secondary: 118 84 190;
+  --nex-accent: 8 137 160;
+  --nex-success: 38 130 80;
+  --nex-warning: 168 98 20;
+  --nex-error: 192 62 62;
+  --nex-text: 39 48 67;
+  --nex-muted: 88 101 122;
+  --nex-scroll: 190 198 210;
 }
 
 @layer base {
@@ -150,8 +151,16 @@
 ::view-transition-new(root) {
   animation-duration: 180ms;
 }
+/* The content area can change width between screens (the monitor only shows beside
+   terminals). Take the new size at once: growing into it slides the content sideways. */
+::view-transition-group(main-view) {
+  animation: none;
+}
 ::view-transition-old(main-view) {
   animation: 120ms ease-in both vt-fade-out;
+  height: 100%;
+  object-fit: none;
+  object-position: top left;
 }
 ::view-transition-new(main-view) {
   animation: 260ms cubic-bezier(0.22, 1, 0.36, 1) both vt-rise-in;
@@ -242,16 +251,13 @@
 
 /* ---- Theme switch ------------------------------------------------------- */
 
-/* Theme switch: colours fade on the live page for a moment (motion.ts). */
+/* While the theme fades (motion.ts moves the palette on every frame), colours must
+   follow at once: a transition of their own would make them trail behind. */
 .theme-switching,
 .theme-switching *,
 .theme-switching *::before,
 .theme-switching *::after {
-  transition-property: background-color, border-color, color, fill, stroke, stop-color, outline-color,
-    box-shadow, text-decoration-color, stroke-dasharray !important;
-  transition-duration: 300ms !important;
-  transition-timing-function: ease-in-out !important;
-  transition-delay: 0s !important;
+  transition-property: stroke-dasharray, opacity, transform !important;
 }
 
 /* ---- Feedback ----------------------------------------------------------- */
@@ -410,24 +416,43 @@
 
 /* ---- Launch splash ------------------------------------------------------ */
 
-/* Dots link up into the logo (LaunchSplash.tsx); at 1000ms the drawn logo lights up and
-   holds for a second; at 2050ms the splash fades into the app (done by 2500ms). */
+/* The closed hatch lands (0-480ms), the lid swings open (from 520ms) and the prompt pops
+   up from inside (from 600ms); at 1220ms the splash fades into the app (LaunchSplash.tsx). */
 .launch-splash.is-playing {
-  animation: splash-fade 450ms ease-in 2050ms forwards;
+  animation: splash-fade 280ms ease-in 1220ms forwards;
 }
 .launch-splash-logo {
   opacity: 0;
 }
 .is-playing .launch-splash-logo {
-  animation: splash-glow 450ms ease-out 1000ms forwards;
+  animation: splash-land 480ms ease-in forwards;
+}
+.is-playing .hatch-lid {
+  animation: hatch-lid-open 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 520ms backwards;
+}
+.launch-splash .hatch-chevron,
+.launch-splash .hatch-cursor {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.is-playing .hatch-chevron {
+  animation: splash-pop-up 380ms cubic-bezier(0.34, 1.56, 0.64, 1) 600ms backwards;
+}
+.is-playing .hatch-cursor {
+  animation: splash-pop-up 380ms cubic-bezier(0.34, 1.56, 0.64, 1) 680ms backwards;
 }
 @keyframes splash-fade {
   to { opacity: 0; visibility: hidden; }
 }
-@keyframes splash-glow {
-  from { opacity: 0; filter: drop-shadow(0 0 0 rgb(var(--nex-accent) / 0)); }
-  60% { opacity: 1; filter: drop-shadow(0 0 14px rgb(var(--nex-accent) / 0.65)); }
-  to { opacity: 1; filter: drop-shadow(0 0 4px rgb(var(--nex-accent) / 0.35)); }
+@keyframes splash-land {
+  from { opacity: 0; transform: translateY(-13px); }
+  60% { opacity: 1; transform: translateY(0); animation-timing-function: ease-out; }
+  78% { transform: scale(1.06, 0.94); }
+  to { opacity: 1; transform: none; }
+}
+/* Distances are in the logo's own units (340 across). */
+@keyframes splash-pop-up {
+  from { opacity: 0; transform: translateY(50px) scale(0.6); }
 }
 
 /* ---- Hatch lid closing (vault lock) ------------------------------------- */
@@ -453,6 +478,6 @@
 }
 
 /* Page spacing (space-y-*) must not push a dialog's backdrop down. */
-.nex-modal {
+.nex-modal.fixed {
   margin: 0 !important;
 }

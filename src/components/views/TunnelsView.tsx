@@ -156,7 +156,7 @@ export function TunnelsView({
               <div className="flex shrink-0 items-center gap-2">
                 <span className={`rounded-full px-2.5 py-1 font-semibold ${STATES[t.status].tone}`} role="status">
                   {t.status === "running" && (
-                    <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-nex-success align-middle" />
+                    <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-nex-success align-middle" />
                   )}
                   {(t.status === "starting" || t.status === "reconnecting") && (
                     <Loader2 className="mr-1.5 inline h-3 w-3 animate-spin align-[-2px]" />

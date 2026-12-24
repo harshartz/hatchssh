@@ -5,11 +5,11 @@ import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
+import { flashCopied, followTheme, mixHex } from "@/lib/motion";
 import type { ITheme } from "@xterm/xterm";
 import { AnimatePresence, motion } from "motion/react";
 import { Activity, ChevronDown, ChevronUp, Copy, FileText, FolderOpen, Globe, Radio, Search, Trash2, X, Zap } from "lucide-react";
 import { Logo } from "@/components/layout/Logo";
-import { flashCopied } from "@/lib/motion";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { copyText, pasteText } from "@/lib/clipboard";
 import { PANE_GRID, type PaneState } from "@/lib/paneLayout";
@@ -35,45 +35,70 @@ import {
 
 export type TerminalTheme = "dark" | "light";
 
-const XTERM_THEMES: Record<TerminalTheme, ITheme> = {
+// Backgrounds match --nex-bg in index.css.
+type TerminalColors = Record<Exclude<keyof ITheme, "extendedAnsi" | `scrollbar${string}` | `overview${string}` | "selectionForeground" | "selectionInactiveBackground">, string>;
+
+const XTERM_THEMES: Record<TerminalTheme, TerminalColors> = {
   dark: {
-    background: "#0B1020",
-    foreground: "#E2E8F0",
-    cursor: "#00C2FF",
-    cursorAccent: "#0B1020",
-    selectionBackground: "#5865F255",
+    background: "#111521",
+    foreground: "#CDD4E1",
+    cursor: "#3FA9D1",
+    cursorAccent: "#111521",
+    selectionBackground: "#5E6ACE55",
+    black: "#3A4358",
+    red: "#DB7477",
+    green: "#7DBA8C",
+    yellow: "#D3AE6B",
+    blue: "#7F9BE0",
+    magenta: "#B38FD6",
+    cyan: "#6DB5C8",
+    white: "#C3CBDA",
+    brightBlack: "#77839A",
+    brightRed: "#E58E90",
+    brightGreen: "#97CCA4",
+    brightYellow: "#E0C18A",
+    brightBlue: "#9BB2EA",
+    brightMagenta: "#C6A8E2",
+    brightCyan: "#8AC8D8",
+    brightWhite: "#E1E6EF",
   },
   light: {
-    background: "#FFFFFF",
-    foreground: "#1E293B",
-    cursor: "#4F5BD5",
-    cursorAccent: "#FFFFFF",
-    selectionBackground: "#4F5BD533",
-    black: "#1E293B",
-    red: "#DC2626",
-    green: "#15803D",
-    yellow: "#B45309",
-    blue: "#2563EB",
-    magenta: "#9333EA",
-    cyan: "#0E7490",
-    white: "#64748B",
-    brightBlack: "#475569",
-    brightRed: "#EF4444",
-    brightGreen: "#16A34A",
-    brightYellow: "#CA8A04",
-    brightBlue: "#3B82F6",
-    brightMagenta: "#A855F7",
-    brightCyan: "#0891B2",
-    brightWhite: "#334155",
+    background: "#F6F7F9",
+    foreground: "#273043",
+    cursor: "#505CC4",
+    cursorAccent: "#F6F7F9",
+    selectionBackground: "#505CC433",
+    black: "#273043",
+    red: "#B93A3A",
+    green: "#23754A",
+    yellow: "#91580F",
+    blue: "#3A5FC0",
+    magenta: "#7D4BB5",
+    cyan: "#176F88",
+    white: "#5C697E",
+    brightBlack: "#4A566B",
+    brightRed: "#C24848",
+    brightGreen: "#2B7D50",
+    brightYellow: "#965F18",
+    brightBlue: "#4668C4",
+    brightMagenta: "#8757BC",
+    brightCyan: "#1D758E",
+    brightWhite: "#364157",
   },
 };
+
+function mixTheme(from: TerminalColors, to: TerminalColors, progress: number): TerminalColors {
+  const mixed = { ...to };
+  for (const key of Object.keys(to) as (keyof TerminalColors)[]) mixed[key] = mixHex(from[key], to[key], progress);
+  return mixed;
+}
 
 // Search highlight colours (decorations require opaque #RRGGBB values).
 const SEARCH_OPTIONS: Record<TerminalTheme, ISearchOptions> = {
   dark: {
     decorations: {
       matchBackground: "#2E3A6E",
-      matchOverviewRuler: "#5865F2",
+      matchOverviewRuler: "#5E6ACE",
       activeMatchBackground: "#B45309",
       activeMatchBorder: "#F59E0B",
       activeMatchColorOverviewRuler: "#F59E0B",
@@ -233,6 +258,8 @@ function XTermPane({
   linkCallbackRef.current = onTabLinkChange;
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  /** The colours on screen now, which are in between two themes during a switch. */
+  const shownThemeRef = useRef<TerminalColors>(XTERM_THEMES[theme]);
   // Read through a ref so toggling the setting never recreates the terminal.
   const copyOnSelectRef = useRef(copyOnSelect);
   copyOnSelectRef.current = copyOnSelect;
@@ -253,8 +280,14 @@ function XTermPane({
   }, [focused]);
 
   // Swap colors in place so switching themes never recreates the terminal or drops output.
+  // Its colours move in step with the rest of the interface.
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = XTERM_THEMES[theme];
+    const from = shownThemeRef.current;
+    const to = XTERM_THEMES[theme];
+    return followTheme((progress) => {
+      shownThemeRef.current = progress === 1 ? to : mixTheme(from, to, progress);
+      if (termRef.current) termRef.current.options.theme = shownThemeRef.current;
+    });
   }, [theme]);
 
   useEffect(() => {

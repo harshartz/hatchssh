@@ -22,12 +22,17 @@ All notable changes to Hatch (formerly NEXSSH) will be documented in this file.
 - Backups include workspaces, smart settings and learned commands.
 
 ### Changed
+- New, shorter startup animation: the hatch lands, its lid swings open and the prompt pops up.
+- Settings show one topic at a time, picked from the menu on the left.
+- Softer colours in both themes and in the terminal, and status lights that only pulse when something needs attention.
 - The server monitor plots CPU and memory history on one graph.
 - Learned commands are stored encrypted, and forgotten after 90 days without use.
 - New sessions take keyboard focus as soon as they open.
 
 ### Fixed
 - A session's keep-alive can be set to 0 (off); it used to go back to 30.
+- Switching the theme fades the terminal's text together with the background; the text used to change first.
+- Home and the other screens open centred when the server monitor is showing; they used to start to the left and jump.
 - A tab no longer stays green when the network drops: within about 15 seconds it turns amber and says "not responding", and goes green again if the connection returns.
 - Text copied from the terminal now pastes into browsers and other Wayland apps on Linux.
 

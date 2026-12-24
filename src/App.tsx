@@ -1190,29 +1190,33 @@ export function App() {
               </div>
             )}
           </main>
-          {/* The monitor slides in from the right (transform only, so the terminal resizes once). */}
-          <AnimatePresence initial={false}>
-            {terminalVisible && monitorOpen && (
-              <motion.div
-                key="monitor"
-                className="flex shrink-0"
-                initial={{ x: "100%", opacity: 0 }}
-                animate={{ x: 0, opacity: 1 }}
-                exit={{ x: "100%", opacity: 0 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <MonitorPanel
-                  tabs={monitorTabs}
-                  focusedId={activeTabId}
-                  onFocusSession={(id) => {
-                    const slot = paneState.panes.indexOf(id);
-                    if (slot >= 0) handleFocusPane(slot);
-                  }}
-                  onClose={() => setMonitorOpen(false)}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {/* The monitor slides in from the right (transform only, so the terminal resizes once).
+              Leaving the terminals removes it at once: while sliding out it still takes up
+              space, and the next screen would open off-centre and then jump. */}
+          {terminalVisible && (
+            <AnimatePresence initial={false}>
+              {monitorOpen && (
+                <motion.div
+                  key="monitor"
+                  className="flex shrink-0"
+                  initial={{ x: "100%", opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: "100%", opacity: 0 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <MonitorPanel
+                    tabs={monitorTabs}
+                    focusedId={activeTabId}
+                    onFocusSession={(id) => {
+                      const slot = paneState.panes.indexOf(id);
+                      if (slot >= 0) handleFocusPane(slot);
+                    }}
+                    onClose={() => setMonitorOpen(false)}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
         </div>
       </div>
 

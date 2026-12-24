@@ -131,7 +131,7 @@ export default function NetworkBackground() {
     let running = false;
     let frame = 0;
 
-    // ---- colours follow the theme ----
+    // ---- colours follow the theme, frame by frame while it fades (motion.ts) ----
     const applyTheme = () => {
       const light = isLightTheme();
       const accent = cssColor("--nex-accent");
@@ -156,7 +156,7 @@ export default function NetworkBackground() {
       applyTheme();
       if (!running) render(0);
     });
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
 
     // ---- size ----
     const resize = () => {
