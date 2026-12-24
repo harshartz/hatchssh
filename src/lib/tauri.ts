@@ -5,10 +5,12 @@ import type {
   ConnectionProfile,
   QuickConnectPayload,
   DashboardStats,
+  ImportHost,
   KnownHostRecord,
   LocalDirectoryListing,
   LocalFileEntry,
   ServerGroup,
+  ServerInfo,
   ServerStats,
   SessionHistoryRecord,
   SnippetItem,
@@ -135,6 +137,9 @@ export const api = {
   closeSshSession: (sessionId: string) =>
     safeInvoke<void>("close_ssh_session", { sessionId }),
   getServerStats: (sessionId: string) => safeInvoke<ServerStats>("get_server_stats", { sessionId }),
+  detectServer: (sessionId: string) => safeInvoke<ServerInfo>("detect_server", { sessionId }),
+  readSshConfig: () => safeInvoke<ImportHost[]>("read_ssh_config"),
+  showNotification: (title: string, body: string) => safeInvoke<void>("show_notification", { title, body }),
   resolveHostKeyPrompt: (requestId: string, trust: boolean) =>
     safeInvoke<void>("resolve_host_key_prompt", { requestId, trust }),
 };

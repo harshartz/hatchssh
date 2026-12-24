@@ -127,11 +127,24 @@
   50% { opacity: 0; }
 }
 
+/* The suggested rest of a command, after the cursor. */
+.terminal-ghost {
+  color: rgb(var(--nex-muted));
+  opacity: 0.6;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 /* ---- Screen changes (View Transitions API) ------------------------------ */
 
 /* The content area slides up into place; the rest of the window cross-fades. */
 .vt-main {
   view-transition-name: main-view;
+}
+/* Overlaps the content area, so it needs its own layer to stay on top during screen changes. */
+.vt-sidebar-toggle {
+  view-transition-name: sidebar-toggle;
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {

@@ -85,6 +85,35 @@ export interface TerminalTab {
   username: string;
   status: SessionStatus;
   errorMessage?: string;
+  /** Stays the same when the tab reconnects and gets a new session id; the first session id if unset. */
+  key?: string;
+  /** Still connected, but the server has stopped answering (for example, the network is down). */
+  unresponsive?: boolean;
+  /** Set while waiting to reconnect on its own. */
+  retry?: { attempt: number; at: number };
+}
+
+export function tabKey(tab: TerminalTab): string {
+  return tab.key ?? tab.sessionId;
+}
+
+/** What a server runs, found out after connecting. */
+export interface ServerInfo {
+  osId: string;
+  osName: string;
+  tools: string[];
+}
+
+/** A server found in `~/.ssh/config`. */
+export interface ImportHost {
+  alias: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: "private_key" | "agent";
+  identityFile: string | null;
+  proxyJump: string | null;
+  unsupported: string | null;
 }
 
 export interface HostKeyPrompt {

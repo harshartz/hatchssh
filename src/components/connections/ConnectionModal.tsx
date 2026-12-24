@@ -347,7 +347,7 @@ export function ConnectionModal({
                   type="text"
                   value={sshOptions}
                   onChange={(e) => setSshOptions(e.target.value)}
-                  placeholder="ServerAliveCountMax=3"
+                  placeholder="ProxyJump=bastion"
                   className="w-full rounded-lg border border-nex-border bg-nex-card px-3 py-1.5 font-mono text-xs text-nex-text"
                 />
               </div>

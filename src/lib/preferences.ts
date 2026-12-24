@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 /**
  * Small display preferences kept in this window's localStorage, next to the theme.
@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
  */
 
 const HOME_BACKGROUND_KEY = "nexssh.homeBackground";
+const SIDEBAR_KEY = "nexssh.sidebarOpen";
 
 function readFlag(key: string, fallback: boolean): boolean {
   try {
@@ -32,4 +33,12 @@ export function useHomeBackground(): [boolean, (on: boolean) => void] {
     setOn(next);
   }, []);
   return [on, update];
+}
+
+/** Whether the session sidebar is open (it is by default), and a toggle for it. */
+export function useSidebarOpen(): [boolean, () => void] {
+  const [open, setOpen] = useState(() => readFlag(SIDEBAR_KEY, true));
+  useEffect(() => writeFlag(SIDEBAR_KEY, open), [open]);
+  const toggle = useCallback(() => setOpen((prev) => !prev), []);
+  return [open, toggle];
 }

@@ -340,23 +340,31 @@ function ServerDetail({
               />
             </div>
 
-            <Card title="CPU history" right={<LoadBadge level={cpu === null ? "ok" : usageLevel(cpu)} />}>
+            <Card title="CPU and memory history">
+              {/* Each line keeps its own colour; high usage is flagged next to its name instead. */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-nex-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <LineKey swatch="bg-nex-primary" />
+                  CPU
+                  <LoadBadge level={cpu === null ? "ok" : usageLevel(cpu)} />
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <LineKey swatch="border-nex-accent" dashed />
+                  Memory
+                  <LoadBadge level={usageLevel(mem)} />
+                </span>
+              </div>
               <Chart
-                series={[{ label: "CPU", values: history.cpu, tone: levelTone(cpu === null ? "ok" : usageLevel(cpu)) }]}
+                series={[
+                  { label: "CPU", values: history.cpu, tone: "text-nex-primary" },
+                  { label: "Memory", values: history.mem, tone: "text-nex-accent", dashed: true },
+                ]}
                 max={100}
                 format={(v) => `${v.toFixed(0)}%`}
                 threshold={80}
+                height={96}
               />
               <LoadBars load={stats.load} cores={stats.cpuCount} />
-            </Card>
-
-            <Card title="Memory history" right={<LoadBadge level={usageLevel(mem)} />}>
-              <Chart
-                series={[{ label: "Memory", values: history.mem, tone: levelTone(usageLevel(mem)) }]}
-                max={100}
-                format={(v) => `${v.toFixed(0)}%`}
-                threshold={80}
-              />
               {stats.swapTotalKb > 0 && (
                 <Meter
                   label="Swap"
@@ -637,6 +645,11 @@ function flowDuration(bytesPerSec: number | null): number | null {
   return Math.max(0.35, 1.6 - Math.log10(bytesPerSec / 1024 + 1) * 0.35);
 }
 
+/** Legend key: matches the line style in the chart. */
+function LineKey({ swatch, dashed = false }: { swatch: string; dashed?: boolean }) {
+  return <span className={dashed ? `w-3 border-t-2 border-dashed ${swatch}` : `h-0.5 w-3 rounded-full ${swatch}`} />;
+}
+
 function RateStat({
   icon,
   flow,
@@ -655,10 +668,7 @@ function RateStat({
   return (
     <div className="rounded-lg bg-nex-bg/60 px-2.5 py-2">
       <div className="flex items-center gap-1.5 text-[11px] text-nex-muted">
-        {/* Legend key: matches the line style in the chart below. */}
-        <span
-          className={dashed ? `w-3 border-t-2 border-dashed ${swatch}` : `h-0.5 w-3 rounded-full ${swatch}`}
-        />
+        <LineKey swatch={swatch} dashed={dashed} />
         <span
           className={`inline-flex ${flowDuration(rate) !== null ? `rate-flow-${flow}` : ""}`}
           style={{ animationDuration: `${flowDuration(rate) ?? 1}s` }}

@@ -118,6 +118,11 @@ export function addSession(state: PaneState, sessionId: string, slot?: number): 
   return placeSession(state, sessionId, empty !== -1 ? empty : state.focused);
 }
 
+/** A session reconnected under a new id: it keeps its pane. */
+export function replaceSession(state: PaneState, oldId: string, newId: string): PaneState {
+  return { ...state, panes: state.panes.map((id) => (id === oldId ? newId : id)) };
+}
+
 /** Remove a closed session, backfilling its pane with an off-screen session if any. */
 export function removeSession(state: PaneState, sessionId: string, remainingTabIds: string[]): PaneState {
   const hidden = remainingTabIds.filter((id) => !state.panes.includes(id));

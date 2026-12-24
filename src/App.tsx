@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogOut } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { SidebarFrame } from "@/components/layout/SidebarFrame";
 import { Header } from "@/components/layout/Header";
 import { HomeView } from "@/components/home/HomeView";
 import { ConnectionModal } from "@/components/connections/ConnectionModal";
@@ -25,6 +26,7 @@ import { HistoryView } from "@/components/views/HistoryView";
 import { SettingsView } from "@/components/views/SettingsView";
 import { api, isTauriRuntime } from "@/lib/tauri";
 import { themeTransition, trackSessionCardClicks, viewTransition } from "@/lib/motion";
+import { useSidebarOpen } from "@/lib/preferences";
 import { toast } from "@/lib/toast";
 import { forgetServerFeed } from "@/components/terminal/useServerFeeds";
 import { AnimatePresence, motion } from "motion/react";
@@ -40,20 +42,38 @@ import {
   moveSessionToPane,
   placeSession,
   removeSession,
+  replaceSession,
   setLayout,
   showSession,
   type PaneLayout,
   type PaneState,
 } from "@/lib/paneLayout";
+import { useServerAlerts } from "@/components/terminal/useServerAlerts";
+import { CommandPalette } from "@/components/smart/CommandPalette";
+import { ImportSshConfigModal } from "@/components/smart/ImportSshConfigModal";
+import { SaveWorkspaceModal } from "@/components/smart/SaveWorkspaceModal";
+import { buildPalette } from "@/components/smart/paletteItems";
+import { isProduction } from "@/lib/smart/commandGuard";
+import { looksSecret } from "@/lib/smart/commandHistory";
+import { formatDuration, notify } from "@/lib/smart/notify";
+import { isSmartOn, useSmart } from "@/lib/smart/prefs";
+import { describeServer } from "@/lib/smart/serverCommands";
+import { REPORT_RESULTS_COMMAND, type FinishedCommand } from "@/lib/smart/shellTracker";
+import { insertIntoTerminal } from "@/lib/smart/terminals";
+import { useAutoReconnect } from "@/lib/smart/useAutoReconnect";
+import { captureWorkspace, useWorkspaces, type Workspace } from "@/lib/smart/workspaces";
+import { tabKey } from "@/types/nexssh";
 import type {
   AppSettings,
   CommandItem,
   ConnectionProfile,
   HostKeyPrompt,
+  ImportHost,
   KnownHostRecord,
   NavSection,
   QuickConnectPayload,
   ServerGroup,
+  ServerInfo,
   SessionHistoryRecord,
   SessionStatus,
   SnippetItem,
@@ -67,6 +87,17 @@ import type {
 
 const THEME_STORAGE_KEY = "nexssh.theme";
 const MONITOR_STORAGE_KEY = "nexssh.monitorOpen";
+
+/** Commands shorter than this finish without a notification. */
+const LONG_COMMAND_MS = 15_000;
+
+/** Add a tab, numbering repeated titles so they stay distinguishable: "web", "web (2)". */
+function withTab(tabs: TerminalTab[], tab: TerminalTab): TerminalTab[] {
+  const titles = new Set(tabs.map((t) => t.title));
+  let title = tab.title;
+  for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
+  return [...tabs, { ...tab, title }];
+}
 
 function initialMonitorOpen(): boolean {
   try {
@@ -136,12 +167,15 @@ export function App() {
   const [editingProfile, setEditingProfile] = useState<ConnectionProfile | null>(null);
   // undefined = closed, null = creating, a group = editing it.
   const [groupModal, setGroupModal] = useState<ServerGroup | null | undefined>(undefined);
-  const [hostKeyPrompt, setHostKeyPrompt] = useState<HostKeyPrompt | null>(null);
+  // Several sessions can ask at once (a workspace, say); they are answered one by one.
+  const [hostKeyPrompts, setHostKeyPrompts] = useState<HostKeyPrompt[]>([]);
+  const hostKeyPrompt = hostKeyPrompts[0] ?? null;
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   // Pane a Quick Connect opened from an empty pane should land in.
   const [quickConnectPane, setQuickConnectPane] = useState<number | undefined>(undefined);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [sidebarOpen, toggleSidebar] = useSidebarOpen();
   const [monitorOpen, setMonitorOpen] = useState(initialMonitorOpen);
   // MultiExec: keystrokes in the focused pane also go to the other visible panes.
   const [broadcast, setBroadcast] = useState(false);
@@ -149,6 +183,25 @@ export function App() {
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   // Quick-connect credentials stay in memory only, so an unsaved tab can reconnect.
   const quickPayloads = useRef(new Map<string, QuickConnectPayload>());
+
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  /** Tabs with a new session on the way. */
+  const reopening = useRef(new Set<string>());
+  // undefined = closed; the text is what the search starts with.
+  const [palette, setPalette] = useState<string | undefined>(undefined);
+  const [importOpen, setImportOpen] = useState(false);
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+  const { workspaces, save: saveWorkspace, remove: removeWorkspace } = useWorkspaces();
+  /** What each connected session's server runs. */
+  const [serverInfo, setServerInfo] = useState<Record<string, ServerInfo>>({});
+  const [alertsOn] = useSmart("serverAlerts");
+
+  const updateTab = useCallback((key: string, change: Partial<TerminalTab>) => {
+    setTabs((prev) => prev.map((t) => (tabKey(t) === key ? { ...t, ...change } : t)));
+  }, []);
+
+  useServerAlerts(tabs, alertsOn, (tab, alert) => notify(`${tab.title}: ${alert.title}`, alert.detail, "error"));
 
   const loadWorkspace = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -207,7 +260,7 @@ export function App() {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
     void listen<HostKeyPrompt>("ssh://host-key-verify", (event) => {
-      setHostKeyPrompt(event.payload);
+      setHostKeyPrompts((queue) => [...queue, event.payload]);
     }).then((fn) => {
       unlisten = fn;
     });
@@ -292,6 +345,15 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "M") {
         e.preventDefault();
         setMonitorOpen((open) => !open);
+      } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "S") {
+        e.preventDefault();
+        // Full screen always hides the sidebar, so there is nothing to toggle there.
+        if (!isFullscreen) toggleSidebar();
+      } else if (e.ctrlKey && !e.altKey && e.key.toUpperCase() === "K") {
+        // Plain Ctrl+K belongs to the shell while typing in a terminal (it cuts to the end of the line).
+        if (!e.shiftKey && (e.target as Element | null)?.closest?.(".xterm")) return;
+        e.preventDefault();
+        setPalette((open) => (open === undefined ? "" : undefined));
       } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "T") {
         e.preventDefault();
         openQuickConnect();
@@ -299,7 +361,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleFullscreen, isFullscreen]);
+  }, [toggleFullscreen, isFullscreen, toggleSidebar]);
 
   const openConnectionIds = useMemo(
     () => new Set(tabs.filter((t) => t.status !== "error" && t.status !== "disconnected").map((t) => t.connectionId)),
@@ -313,13 +375,7 @@ export function App() {
     // One transition for all three updates, so the old screen is captured before any of them render.
     viewTransition(
       () => {
-        setTabs((prev) => {
-          // Number repeated titles (duplicates) so tabs stay distinguishable: "web", "web (2)".
-          const titles = new Set(prev.map((t) => t.title));
-          let title = tab.title;
-          for (let n = 2; titles.has(title); n++) title = `${tab.title} (${n})`;
-          return [...prev, { ...tab, title }];
-        });
+        setTabs((prev) => withTab(prev, tab));
         setPaneState((prev) => addSession(prev, tab.sessionId, pane));
         setSectionRaw("terminal");
       },
@@ -376,6 +432,28 @@ export function App() {
     );
   };
 
+  /** Start a session for a saved server. Failing to start gives a tab that shows the error. */
+  const openTab = async (profile: ConnectionProfile): Promise<TerminalTab> => {
+    const base = {
+      connectionId: profile.id,
+      title: profile.name,
+      host: profile.host,
+      username: profile.username,
+    };
+    try {
+      if (!isTauriRuntime()) throw new Error("Cannot establish SSH connection outside the Tauri desktop runtime.");
+      const { sessionId } = await api.openSshSession(profile.id);
+      return { ...base, sessionId, status: "connecting" };
+    } catch (err) {
+      return {
+        ...base,
+        sessionId: crypto.randomUUID(),
+        status: "error",
+        errorMessage: err instanceof Error ? err.message : String(err),
+      };
+    }
+  };
+
   const handleConnect = async (
     profile: ConnectionProfile,
     opts: { forceNew?: boolean; pane?: number } = {}
@@ -392,38 +470,7 @@ export function App() {
       }
     }
 
-    const base = {
-      connectionId: profile.id,
-      title: profile.name,
-      host: profile.host,
-      username: profile.username,
-    };
-    if (!isTauriRuntime()) {
-      addTab(
-        {
-          ...base,
-          sessionId: crypto.randomUUID(),
-          status: "error",
-          errorMessage: "Cannot establish SSH connection outside the Tauri desktop runtime.",
-        },
-        opts.pane
-      );
-      return;
-    }
-    try {
-      const { sessionId } = await api.openSshSession(profile.id);
-      addTab({ ...base, sessionId, status: "connecting" }, opts.pane);
-    } catch (err) {
-      addTab(
-        {
-          ...base,
-          sessionId: crypto.randomUUID(),
-          status: "error",
-          errorMessage: err instanceof Error ? err.message : String(err),
-        },
-        opts.pane
-      );
-    }
+    addTab(await openTab(profile), opts.pane);
   };
 
   /** Open another independent SSH session with the same settings as an existing tab. */
@@ -441,17 +488,47 @@ export function App() {
     }
   };
 
+  const reconnect = useAutoReconnect({
+    tabs,
+    setRetry: (key, retry) => updateTab(key, { retry }),
+    // One-off sessions have no saved profile to check with, so they simply try.
+    isReachable: async (tab) => !tab.connectionId || (await api.testSshConnection(tab.connectionId)).reachable,
+    reopen: (tab) => reopenTab(tab),
+    onReconnected: (tab) => toast(`Reconnected to ${tab.title}`),
+  });
+
   const handleTabStatusChange = useCallback(
     (sessionId: string, status: SessionStatus, errorMessage?: string) => {
       if (status === "disconnected" || status === "error") forgetServerFeed(sessionId);
+      reconnect.onStatus(sessionId, status, errorMessage);
+      if (status === "connected" && isSmartOn("serverDetection")) {
+        api
+          .detectServer(sessionId)
+          .then((info) => setServerInfo((prev) => ({ ...prev, [sessionId]: info })))
+          // Only a convenience: some servers allow nothing but the shell itself.
+          .catch(() => undefined);
+      }
       setTabs((prev) =>
         prev.map((t) =>
-          t.sessionId === sessionId ? { ...t, status, errorMessage: errorMessage ?? t.errorMessage } : t
+          t.sessionId === sessionId
+            ? {
+                ...t,
+                status,
+                errorMessage: errorMessage ?? t.errorMessage,
+                unresponsive: status === "connected" ? t.unresponsive : undefined,
+              }
+            : t
         )
       );
     },
-    []
+    [reconnect.onStatus]
   );
+
+  const handleTabLinkChange = useCallback((sessionId: string, responding: boolean) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.sessionId === sessionId ? { ...t, unresponsive: responding ? undefined : true } : t))
+    );
+  }, []);
 
   const handleSaveConnection = async (
     payload: UpsertConnectionPayload,
@@ -537,11 +614,14 @@ export function App() {
 
   const handleCloseTab = useCallback(
     async (sessionId: string) => {
+      const closing = tabs.find((t) => t.sessionId === sessionId);
+      if (closing) reconnect.cancel(tabKey(closing));
       if (isTauriRuntime()) {
         await api.closeSshSession(sessionId).catch(() => undefined);
       }
       quickPayloads.current.delete(sessionId);
       forgetServerFeed(sessionId);
+      setServerInfo(({ [sessionId]: _closed, ...rest }) => rest);
       const next = tabs.filter((t) => t.sessionId !== sessionId);
       setTabs(next);
       setPaneState((prev) =>
@@ -555,7 +635,7 @@ export function App() {
         setSection("home");
       }
     },
-    [tabs, section]
+    [tabs, section, reconnect.cancel]
   );
 
   /** User-initiated close: confirm first if the session is still live. */
@@ -577,21 +657,140 @@ export function App() {
     [tabs, handleCloseTab]
   );
 
-  const handleReconnectTab = async (sessionId: string) => {
-    const existing = tabs.find((t) => t.sessionId === sessionId);
-    const quick = quickPayloads.current.get(sessionId);
-    const profile = connections.find((c) => c.id === existing?.connectionId);
-    if (!quick && !profile) return;
-    // Reconnect into the same pane the failed session occupied.
-    const slot = paneState.panes.indexOf(sessionId);
-    const pane = slot === -1 ? undefined : slot;
-    await handleCloseTab(sessionId);
-    try {
-      if (quick) await handleQuickConnect(quick, null, pane);
-      else if (profile) await handleConnect(profile, { forceNew: true, pane });
-    } catch (err) {
-      setBannerNotice(err instanceof Error ? err.message : String(err));
+  /** Open a new session in an existing tab, which keeps its place, pane and scrollback. */
+  const reopenTab = async (tab: TerminalTab) => {
+    const key = tabKey(tab);
+    const quick = quickPayloads.current.get(tab.sessionId);
+    const profile = connections.find((c) => c.id === tab.connectionId);
+    if (reopening.current.has(key)) return;
+    if (!quick && !profile) {
+      reconnect.cancel(key);
+      updateTab(key, { status: "error", errorMessage: "This server is no longer saved." });
+      return;
     }
+    reopening.current.add(key);
+    try {
+      const { sessionId } = quick ? await api.openQuickSession(quick) : await api.openSshSession(profile!.id);
+      if (!tabsRef.current.some((t) => tabKey(t) === key)) {
+        // Closed while connecting.
+        await api.closeSshSession(sessionId).catch(() => undefined);
+        return;
+      }
+      if (quick) {
+        quickPayloads.current.set(sessionId, quick);
+        quickPayloads.current.delete(tab.sessionId);
+      }
+      void api.closeSshSession(tab.sessionId).catch(() => undefined);
+      forgetServerFeed(tab.sessionId);
+      updateTab(key, {
+        sessionId,
+        key,
+        status: "connecting",
+        errorMessage: undefined,
+        unresponsive: undefined,
+        retry: undefined,
+      });
+      setPaneState((prev) => replaceSession(prev, tab.sessionId, sessionId));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      updateTab(key, { status: "error", errorMessage: message });
+      reconnect.cancel(key);
+    } finally {
+      reopening.current.delete(key);
+    }
+  };
+
+  /** Reconnect by hand, now. */
+  const handleReconnectTab = async (sessionId: string) => {
+    const tab = tabs.find((t) => t.sessionId === sessionId);
+    if (!tab) return;
+    reconnect.cancel(tabKey(tab));
+    await reopenTab(tab);
+  };
+
+  const openWorkspace = async (workspace: Workspace) => {
+    const reused = new Set<string>();
+    const opened: TerminalTab[] = [];
+    const missing: string[] = [];
+    /** The session for a saved server: one that is already open, else a new one. */
+    const sessionFor = async (connectionId: string): Promise<string | null> => {
+      const existing = tabs.find(
+        (t) => t.connectionId === connectionId && t.status === "connected" && !reused.has(t.sessionId)
+      );
+      if (existing) {
+        reused.add(existing.sessionId);
+        return existing.sessionId;
+      }
+      const profile = connections.find((c) => c.id === connectionId);
+      if (!profile) {
+        missing.push(connectionId);
+        return null;
+      }
+      const tab = await openTab(profile);
+      opened.push(tab);
+      return tab.sessionId;
+    };
+    const panes = await Promise.all(workspace.panes.map((id) => (id ? sessionFor(id) : null)));
+    await Promise.all(workspace.others.map(sessionFor));
+    if (missing.length > 0) {
+      toast(`${missing.length} ${missing.length === 1 ? "server is" : "servers are"} no longer saved`, {
+        kind: "error",
+        detail: workspace.name,
+      });
+    }
+    if (opened.length === 0 && reused.size === 0) return;
+    viewTransition(() => {
+      setTabs((prev) => opened.reduce(withTab, prev));
+      setPaneState({ layout: workspace.layout, panes, focused: 0 });
+      setSectionRaw("terminal");
+    });
+  };
+
+  const importSshConfig = async (hosts: ImportHost[]) => {
+    try {
+      for (const h of hosts) {
+        await api.saveConnection({
+          name: h.alias,
+          host: h.host,
+          port: h.port,
+          username: h.username,
+          authMethod: h.authMethod,
+          sshKeyId: null,
+          identityFile: h.identityFile,
+          groupId: null,
+          tags: [],
+          isFavorite: false,
+          connectTimeoutSecs: settings.defaultTimeoutSecs,
+          keepAliveIntervalSecs: settings.defaultKeepAliveSecs,
+          sshOptions: h.proxyJump ? `ProxyJump=${h.proxyJump}` : "",
+          notes: "",
+        });
+      }
+      toast(`${hosts.length} ${hosts.length === 1 ? "server" : "servers"} imported`);
+    } finally {
+      // Show the ones that were saved even if a later one failed.
+      await loadWorkspace();
+    }
+  };
+
+  /** Type text at the active session's prompt, without running it. */
+  const insertInActive = (text: string) => {
+    setSection("terminal");
+    insertIntoTerminal(activeTabId, text);
+  };
+
+  const handleCommandFinished = (sessionId: string, result: FinishedCommand) => {
+    if (result.durationMs < LONG_COMMAND_MS || !isSmartOn("commandDone")) return;
+    const watching = document.hasFocus() && terminalVisible && paneState.panes.includes(sessionId);
+    const tab = tabs.find((t) => t.sessionId === sessionId);
+    if (watching || !tab) return;
+    const failed = result.exitCode !== null && result.exitCode !== 0;
+    const command = looksSecret(result.command) ? "Command" : result.command.slice(0, 80);
+    notify(
+      failed ? `Failed on ${tab.title}` : `Finished on ${tab.title}`,
+      `${command} · ${formatDuration(result.durationMs)}${failed ? ` · exit code ${result.exitCode}` : ""}`,
+      failed ? "error" : "success"
+    );
   };
 
   const selectTab = useCallback((sessionId: string) => {
@@ -653,6 +852,11 @@ export function App() {
     !vaultStatus.unlocked;
 
   const terminalVisible = section === "terminal" && tabs.length > 0;
+  const activeTab = tabs.find((t) => t.sessionId === activeTabId);
+  const serverSummaries = useMemo(
+    () => Object.fromEntries(Object.entries(serverInfo).map(([id, info]) => [id, describeServer(info)])),
+    [serverInfo]
+  );
   // The monitor watches every session in a visible pane (all of them at once in a split view).
   const monitorTabs = useMemo(
     () =>
@@ -665,41 +869,28 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen bg-nex-bg text-nex-text">
-      {/* Full screen: the sidebar slides away instead of snapping. It keeps its space until it has left,
-          so the terminal resizes once instead of on every frame. */}
-      <AnimatePresence initial={false}>
-        {!isFullscreen && (
-          <motion.div
-            key="sidebar"
-            className="flex shrink-0"
-            initial={{ x: "-100%", opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: "-100%", opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <Sidebar
-              connections={connections}
-              groups={groups}
-              openConnectionIds={openConnectionIds}
-              activeSection={section}
-              onSelectSection={setSection}
-              onConnect={(p) => void handleConnect(p)}
-              onQuickConnect={() => openQuickConnect()}
-              onNewSession={openNewSession}
-              onEdit={(p) => {
-                setEditingProfile(p);
-                setModalOpen(true);
-              }}
-              onDelete={(id) => void handleDeleteConnection(id)}
-              onToggleFavorite={(id) => void handleToggleFavorite(id)}
-              onNewGroup={() => setGroupModal(null)}
-              onEditGroup={(g) => setGroupModal(g)}
-              onDeleteGroup={(g) => void handleDeleteGroup(g)}
-              onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <SidebarFrame open={sidebarOpen} hidden={isFullscreen} onToggle={toggleSidebar}>
+        <Sidebar
+          connections={connections}
+          groups={groups}
+          openConnectionIds={openConnectionIds}
+          activeSection={section}
+          onSelectSection={setSection}
+          onConnect={(p) => void handleConnect(p)}
+          onQuickConnect={() => openQuickConnect()}
+          onNewSession={openNewSession}
+          onEdit={(p) => {
+            setEditingProfile(p);
+            setModalOpen(true);
+          }}
+          onDelete={(id) => void handleDeleteConnection(id)}
+          onToggleFavorite={(id) => void handleToggleFavorite(id)}
+          onNewGroup={() => setGroupModal(null)}
+          onEditGroup={(g) => setGroupModal(g)}
+          onDeleteGroup={(g) => void handleDeleteGroup(g)}
+          onMoveToGroup={(p, gid) => void handleMoveToGroup(p, gid)}
+        />
+      </SidebarFrame>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
@@ -725,6 +916,7 @@ export function App() {
           onNewTab={() => openQuickConnect()}
           onLayoutChange={handleLayoutChange}
           onToggleTheme={() => void toggleTheme()}
+          onOpenPalette={() => setPalette("")}
           onToggleFullscreen={() => void toggleFullscreen()}
         />
 
@@ -769,7 +961,19 @@ export function App() {
                   onDuplicateTab={(id) => void handleDuplicateTab(id)}
                   onCloseTab={(id) => void requestCloseTab(id)}
                   onTabStatusChange={handleTabStatusChange}
+                  onTabLinkChange={handleTabLinkChange}
                   onReconnectTab={(id) => void handleReconnectTab(id)}
+                  onStopRetry={(id) => {
+                    const tab = tabs.find((t) => t.sessionId === id);
+                    if (tab) reconnect.cancel(tabKey(tab));
+                  }}
+                  onCommandFinished={handleCommandFinished}
+                  isProductionTab={(tab) => isProduction(connections.find((c) => c.id === tab.connectionId), groups)}
+                  serverSummaries={serverSummaries}
+                  onShowServerCommands={(id) => {
+                    selectTab(id);
+                    setPalette("for this server");
+                  }}
                 />
               </div>
             )}
@@ -783,6 +987,10 @@ export function App() {
                     defaultPort={settings.defaultSshPort}
                     onConnect={(p) => void handleConnect(p)}
                     onQuickConnect={handleQuickConnect}
+                    workspaces={workspaces}
+                    onOpenWorkspace={(w) => void openWorkspace(w)}
+                    onRemoveWorkspace={removeWorkspace}
+                    onImportSshConfig={() => setImportOpen(true)}
                   />
                 )}
 
@@ -865,6 +1073,9 @@ export function App() {
                     settings={settings}
                     vaultStatus={vaultStatus}
                     knownHosts={knownHosts}
+                    onSetTheme={(next) => {
+                      if (next !== theme) void toggleTheme();
+                    }}
                     onSave={async (next) => {
                       if (isTauriRuntime()) {
                         const saved = await api.updateSettings(next);
@@ -887,6 +1098,7 @@ export function App() {
                       await loadWorkspace();
                       return count;
                     }}
+                    onImportSshConfig={() => setImportOpen(true)}
                     onDeleteKnownHost={async (id) => {
                       await api.deleteKnownHost(id);
                       await loadWorkspace();
@@ -962,6 +1174,59 @@ export function App() {
         />
       </FadePresence>
 
+      <FadePresence show={palette !== undefined}>
+        <CommandPalette
+          initialQuery={palette}
+          onClose={() => setPalette(undefined)}
+          items={
+            palette === undefined
+              ? []
+              : buildPalette({
+                  connections,
+                  tabs,
+                  activeTab,
+                  serverInfo: activeTab && serverInfo[activeTab.sessionId],
+                  snippets,
+                  commands,
+                  workspaces,
+                  split: paneState.layout !== "single",
+                  connect: (p) => void handleConnect(p),
+                  selectTab,
+                  insert: insertInActive,
+                  openWorkspace: (w) => void openWorkspace(w),
+                  saveWorkspace: () => setSavingWorkspace(true),
+                  importSshConfig: () => setImportOpen(true),
+                  quickConnect: () => openQuickConnect(),
+                  newSession: openNewSession,
+                  goTo: setSection,
+                  toggleSidebar,
+                  toggleMonitor: () => setMonitorOpen((open) => !open),
+                  toggleBroadcast: () => setBroadcast((on) => !on),
+                  toggleTheme: () => void toggleTheme(),
+                  toggleFullscreen: () => void toggleFullscreen(),
+                  reportResults: () => insertInActive(REPORT_RESULTS_COMMAND),
+                })
+          }
+        />
+      </FadePresence>
+
+      <FadePresence show={importOpen}>
+        <ImportSshConfigModal connections={connections} onImport={importSshConfig} onClose={() => setImportOpen(false)} />
+      </FadePresence>
+
+      <FadePresence show={savingWorkspace}>
+        <SaveWorkspaceModal
+          savedCount={tabs.filter((t) => t.connectionId).length}
+          skippedCount={tabs.filter((t) => !t.connectionId).length}
+          existingNames={workspaces.map((w) => w.name)}
+          onSave={(name) => {
+            saveWorkspace(captureWorkspace(name, tabs, paneState));
+            toast("Workspace saved", { detail: name });
+          }}
+          onClose={() => setSavingWorkspace(false)}
+        />
+      </FadePresence>
+
       <FadePresence show={quickConnectOpen}>
         <QuickConnectModal
           defaultPort={settings.defaultSshPort}
@@ -973,10 +1238,15 @@ export function App() {
       <FadePresence show={hostKeyPrompt !== null}>
         {hostKeyPrompt && (
         <HostKeyModal
+          key={hostKeyPrompt.requestId}
           prompt={hostKeyPrompt}
           onDecision={async (trust) => {
-            await api.resolveHostKeyPrompt(hostKeyPrompt.requestId, trust);
-            setHostKeyPrompt(null);
+            try {
+              await api.resolveHostKeyPrompt(hostKeyPrompt.requestId, trust);
+            } catch (err) {
+              setBannerNotice(err instanceof Error ? err.message : String(err));
+            }
+            setHostKeyPrompts((queue) => queue.filter((p) => p.requestId !== hostKeyPrompt.requestId));
             await loadWorkspace();
           }}
         />

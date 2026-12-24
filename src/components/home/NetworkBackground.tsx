@@ -167,7 +167,8 @@ export default function NetworkBackground() {
       renderer.domElement.style.height = "100%";
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      if (!running) render(0);
+      // Resizing clears the canvas: redraw at once, or it flickers while the sidebar animates.
+      render(0);
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(host);
